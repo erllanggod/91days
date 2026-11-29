@@ -4,7 +4,8 @@ ROOT_LABEL="SukiSU-Nova"
 ROOT_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova"
 ROOT_BRANCH="builtin-new"
 
-# The Makefile counts commits on `main`, not on the builtin branch: VERSION = 30000 + count(main) - 4001.
+# The builtin Makefile only counts commits since the v3.0.0 tag (30000 + count(main) - 4001 = 30007). The manager APK
+# uses 30000 + count(main) + 996 (manager/build.gradle.kts, ci.yml), so the kernel gets the same number via a make var.
 ROOT_LOCAL_REFS=("main https://github.com/SukiSU-Nova/SukiSU-Nova main")
 ROOT_TAGS_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova"
 ROOT_KBUILD_APPEND=()
@@ -18,3 +19,9 @@ REQUIRED=(KSU KSU_SUSFS KSU_SUSFS_INLINE_HOOK
           KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_SUS_MAP KSU_SUSFS_PRIORITY_UID_FILTER)
 
 PROBES=("KSU_SUSFS susfs_init")
+
+root_dynamic_makevars() {
+  local n; n="$(git -C "$WORK/$ROOT" rev-list --count main 2>/dev/null || true)"
+  [[ -n "$n" ]] && echo "KSU_VERSION=$((30996 + n))"
+  return 0
+}
