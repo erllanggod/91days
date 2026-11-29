@@ -51,6 +51,11 @@ case "$CMD" in
 
     fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
+    for _p in ${ROOT_PATCHES[@]+"${ROOT_PATCHES[@]}"}; do
+      git -C "$WORK/$ROOT" apply --check "$HERE/ksu/$ROOT/$_p.patch" 2>/dev/null || { echo "$ROOT: $_p.patch does not apply cleanly to ${ROOT_REF:0:8}" >&2; exit 1; }
+      git -C "$WORK/$ROOT" apply --whitespace=nowarn "$HERE/ksu/$ROOT/$_p.patch"
+      echo "   applied $_p.patch to $ROOT"
+    done
     ln -sfn "$WORK/$ROOT/kernel" "$KSRC/drivers/kernelsu"
     grep -q kernelsu "$KSRC/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KSRC/drivers/Makefile"
     grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig" || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$KSRC/drivers/Kconfig"
