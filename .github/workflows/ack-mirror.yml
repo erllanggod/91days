@@ -1,0 +1,70 @@
+name: Mirror ACK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ack_branch:
+        description: ACK branch to mirror
+        default: android15-6.6-lts
+      chunk:
+        description: Commits per push chunk
+        default: "100000"
+      push:
+        description: Push the mirror to the kernel repo (off = fetch and report only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      KERNEL_REPO: erllanggod/qwerty
+      ACK_URL: https://android.googlesource.com/kernel/common
+    steps:
+      - name: Fetch ACK
+        run: |
+          set -eo pipefail
+          git config --global http.version HTTP/1.1
+          git init -q --bare m
+          cd m
+          for i in 1 2 3 4 5; do
+            git fetch -q --no-tags "$ACK_URL" "+refs/heads/${{ inputs.ack_branch }}:refs/heads/ack" && break
+            [ "$i" = 5 ] && exit 1
+            sleep 30
+          done
+          echo "commits: $(git rev-list --count ack)"
+          git show ack:Makefile | sed -n 2,4p | tr '\n' ' '; echo
+          du -sh .
+
+      - name: Push the mirror
+        if: inputs.push
+        env:
+          TOKEN: ${{ secrets.KMI_TOKEN }}
+          BRANCH: ${{ inputs.ack_branch }}
+          CHUNK: ${{ inputs.chunk }}
+        run: |
+          set -eo pipefail
+          git config --global http.version HTTP/1.1
+          git config --global http.postBuffer 1048576000
+          cd m
+          url="https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git"
+          case "$BRANCH" in main|susfs-hooks|_mirror_tmp_*) echo "refusing to push to '$BRANCH'"; exit 1;; esac
+          if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
+            git push -q "$url" "ack:refs/heads/${BRANCH}"
+            echo "fast-forwarded ${BRANCH} to $(git rev-parse --short ack)"
+          else
+            n=0
+            for c in $(git rev-list --topo-order --reverse ack | awk -v n="$CHUNK" 'NR%n==0'); do
+              n=$((n+1))
+              git push -q "$url" "$c:refs/heads/_mirror_tmp_${n}"
+              echo "chunk $n pushed (${c:0:12})"
+            done
+            git push -q "$url" "ack:refs/heads/${BRANCH}"
+            echo "created ${BRANCH} at $(git rev-parse --short ack)"
+          fi
+          tmp="$(git ls-remote --heads "$url" 'refs/heads/_mirror_tmp_*' | awk '{print $2}')"
+          [ -z "$tmp" ] || git push -q "$url" $(printf ':%s ' $tmp)
