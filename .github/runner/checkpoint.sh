@@ -26,7 +26,7 @@ for attempt in 1 2 3 4 5; do
     jq --arg k "$KEY" --arg s "$REF" "$FILTER" "$TMP/r/$REL" > "$TMP/new.json"
     cp "$TMP/new.json" "$TMP/r/$REL"
     if git -C "$TMP/r" diff --quiet; then echo "checkpoint: already recorded"; exit 0; fi
-    git -C "$TMP/r" -c user.name="88days bot" -c user.email="noreply@github.com" commit -q -am "$MSG"
+    git -C "$TMP/r" -c user.name="Bot Dump" -c user.email="355076605+erllanggod@users.noreply.github.com" commit -q -am "$MSG"
     if git -C "$TMP/r" push -q origin HEAD:main; then echo "checkpoint: $MSG"; exit 0; fi
   fi
   echo "checkpoint: attempt $attempt failed, retrying" >&2
