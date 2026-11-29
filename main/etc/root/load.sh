@@ -8,7 +8,7 @@ HERE="$PROJ/main/etc/root"
 WORK="${ROOT_WORK:-$PROJ/.build/root}"
 
 [[ -f "$HERE/ksu/$ROOT/$ROOT.sh" ]] || { echo "unknown root '$ROOT' (no $HERE/ksu/$ROOT/$ROOT.sh)" >&2; exit 1; }
-REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_TAGS_REPO=""
+REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_TAGS_REPO=""
 root_dynamic_makevars() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
@@ -53,6 +53,15 @@ case "$CMD" in
 
     fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
+    # Some Kbuilds count commits from the merge-base with origin/<base branch> to leave a fork's own commits out of the
+    # version code. A pinned checkout has no such ref, so recreate it: "<name> <repo> <branch>" -> refs/remotes/origin/<name>.
+    if [[ ${#ROOT_ORIGIN_REFS[@]} -gt 0 ]]; then
+      git -C "$WORK/$ROOT" checkout -q -B "$ROOT_BRANCH"
+      for _o in "${ROOT_ORIGIN_REFS[@]}"; do
+        set -- $_o
+        git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/remotes/origin/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
+      done
+    fi
     # extra source repos (pinned and scouted like the root) whose commits get applied on top of the root source
     for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do
       set -- $_e; _k="$1"; _r="$(pin_of "$_k")"
