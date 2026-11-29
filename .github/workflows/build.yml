@@ -3,6 +3,10 @@ name: maketr0uble
 on:
   workflow_dispatch:
     inputs:
+      bakasu:
+        description: BakaSU + SUSFS
+        type: boolean
+        default: false
       finasu:
         description: FinaSU + SUSFS
         type: boolean
@@ -72,6 +76,7 @@ jobs:
         run: |
           v=()
           [ "${{ inputs.vanilla }}" = "true" ] && v+=(none)
+          [ "${{ inputs.bakasu }}" = "true" ] && v+=(bakasu)
           [ "${{ inputs.finasu }}" = "true" ] && v+=(finasu)
           [ "${{ inputs.ksunext }}" = "true" ] && v+=(ksunext)
           [ ${#v[@]} -gt 0 ] || { echo "no variant selected" >&2; exit 1; }

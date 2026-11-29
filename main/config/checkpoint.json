@@ -14,5 +14,9 @@
   "susfs_next": {
     "good": "f98f08223bbf469cc0a1542166383d253557fc32",
     "bad": []
+  },
+  "bakasu": {
+    "good": "63ad1ea3a90455dee9d77163cdafb028d8a90416",
+    "bad": []
   }
 }
