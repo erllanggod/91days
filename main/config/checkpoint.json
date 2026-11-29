@@ -20,7 +20,11 @@
     "bad": []
   },
   "midorisu": {
-    "good": "7d38e6275b6176afac958273c4bd95b529d2fe9b",
+    "good": "44758e199257bb973aa6ca5b3a393c1b21694408",
+    "bad": []
+  },
+  "midorisu_kow": {
+    "good": "6c44e43a9c0ddc63211f45a812b2cf7caa9bd898",
     "bad": []
   }
 }

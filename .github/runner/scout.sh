@@ -20,7 +20,7 @@ fi
 
 CLAIMED=""
 resolve() {
-  local role="$1" key="$2" repo="$3" branch="$4" good latest bad ref="" cand=0
+  local key="$1" repo="$2" branch="$3" good latest ref="" cand=0
   good="$(jq -r --arg k "$key" '.[$k].good // empty' "$CK")"
   [[ -n "$good" ]] || { warn "$key: no good pin in checkpoint.json"; exit 1; }
   latest="$(git ls-remote "$repo" "refs/heads/$branch" 2>/dev/null | awk '{print $1}' | head -1 || true)"
@@ -35,16 +35,12 @@ resolve() {
   else
     log "$key: candidate ${latest:0:8} (good: ${good:0:8})"; ref="$latest"; cand=1; CLAIMED="$key"
   fi
-  case "$role" in
-    root)  echo "ROOT_REF_OVERRIDE=$ref" >> "$OUT" ;;
-    susfs) echo "SUSFS_REF_OVERRIDE=$ref" >> "$OUT" ;;
-  esac
+  echo "PIN_${key^^}=$ref" >> "$OUT"
   if [[ "$cand" == 1 ]]; then
     { echo "SCOUT_KEY=$key"; echo "SCOUT_REF=$ref"; } >> "$OUT"
   fi
 }
 
 while read -r key repo branch; do
-  role=root; [[ "$key" == "$ROOT" ]] || role=susfs
-  resolve "$role" "$key" "$repo" "$branch"
+  resolve "$key" "$repo" "$branch"
 done < <("$PROJ/main/etc/root/load.sh" components "$ROOT")

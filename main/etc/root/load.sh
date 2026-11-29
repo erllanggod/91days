@@ -8,15 +8,17 @@ HERE="$PROJ/main/etc/root"
 WORK="${ROOT_WORK:-$PROJ/.build/root}"
 
 [[ -f "$HERE/ksu/$ROOT/$ROOT.sh" ]] || { echo "unknown root '$ROOT' (no $HERE/ksu/$ROOT/$ROOT.sh)" >&2; exit 1; }
-REQUIRED=(); PROBES=(); ROOT_MAKEVARS=()
+REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_TAGS_REPO=""
+root_dynamic_makevars() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
 
 # Pins live in main/config/checkpoint.json; the scout step (.github/runner/scout.sh) may override them per run.
 CHECKPOINT="$PROJ/main/config/checkpoint.json"
 good_of() { jq -r --arg k "$1" '.[$k].good // empty' "$CHECKPOINT"; }
-ROOT_REF="${ROOT_REF_OVERRIDE:-$(good_of "$ROOT")}"
-SUSFS_REF="${SUSFS_REF_OVERRIDE:-$(good_of "$SUSFS_KEY")}"
+pin_of() { local v="PIN_${1^^}"; echo "${!v:-$(good_of "$1")}"; }
+ROOT_REF="$(pin_of "$ROOT")"
+SUSFS_REF="$(pin_of "$SUSFS_KEY")"
 
 fetch_pin() {
   local url="$1" ref="$2" dir="$3" depth="$4"
@@ -51,10 +53,22 @@ case "$CMD" in
 
     fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
-    for _p in ${ROOT_PATCHES[@]+"${ROOT_PATCHES[@]}"}; do
-      git -C "$WORK/$ROOT" apply --check "$HERE/ksu/$ROOT/$_p.patch" 2>/dev/null || { echo "$ROOT: $_p.patch does not apply cleanly to ${ROOT_REF:0:8}" >&2; exit 1; }
-      git -C "$WORK/$ROOT" apply --whitespace=nowarn "$HERE/ksu/$ROOT/$_p.patch"
-      echo "   applied $_p.patch to $ROOT"
+    # extra source repos (pinned and scouted like the root) whose commits get applied on top of the root source
+    for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do
+      set -- $_e; _k="$1"; _r="$(pin_of "$_k")"
+      [[ -n "$_r" ]] || { echo "no pin for '$_k' in $CHECKPOINT" >&2; exit 1; }
+      fetch_pin "$2" "$_r" "$WORK/$_k" full
+    done
+    for _c in ${ROOT_COMMITS[@]+"${ROOT_COMMITS[@]}"}; do
+      set -- $_c; _k="$1"; _off="$2"
+      _sha="$(git -C "$WORK/$_k" rev-parse "HEAD~$_off")"
+      git -C "$WORK/$_k" format-patch -1 "$_sha" --stdout > "$WORK/commit-$_k-$_off.patch"
+      git -C "$WORK/$ROOT" apply --check "$WORK/commit-$_k-$_off.patch" 2>/dev/null || { echo "$ROOT: commit ${_sha:0:8} ($_k~$_off) does not apply cleanly to ${ROOT_REF:0:8}" >&2; exit 1; }
+      git -C "$WORK/$ROOT" apply --whitespace=nowarn "$WORK/commit-$_k-$_off.patch"
+      echo "   applied $_k~$_off (${_sha:0:8}) to $ROOT"
+    done
+    for _l in ${ROOT_KBUILD_APPEND[@]+"${ROOT_KBUILD_APPEND[@]}"}; do
+      grep -qxF "$_l" "$WORK/$ROOT/kernel/Kbuild" || printf '%s\n' "$_l" >> "$WORK/$ROOT/kernel/Kbuild"
     done
     ln -sfn "$WORK/$ROOT/kernel" "$KSRC/drivers/kernelsu"
     grep -q kernelsu "$KSRC/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KSRC/drivers/Makefile"
@@ -62,16 +76,21 @@ case "$CMD" in
     grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig" || { echo "failed to hook drivers/Kconfig" >&2; exit 1; }
     echo "   integrated $ROOT_LABEL @ ${ROOT_REF:0:8}" ;;
   required) for c in ${REQUIRED[@]+"${REQUIRED[@]}"}; do echo "CONFIG_$c=y"; done ;;
-  makevars) printf '%s\n' ${ROOT_MAKEVARS[@]+"${ROOT_MAKEVARS[@]}"} ;;
+  makevars) printf '%s\n' ${ROOT_MAKEVARS[@]+"${ROOT_MAKEVARS[@]}"}; root_dynamic_makevars ;;
   probes)   for p in ${PROBES[@]+"${PROBES[@]}"}; do set -- $p; echo "- CONFIG_$1 $2"; done ;;
   label)    echo "$ROOT_LABEL" ;;
   components)
     echo "$ROOT $ROOT_REPO $ROOT_BRANCH"
+    for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do echo "$_e"; done
     echo "$SUSFS_KEY $SUSFS_REPO $SUSFS_BRANCH" ;;
   managerinfo)
     # "<name> <tag> (<version code>[/<uapi>])", read from the root source that was built and the build log
     LOG="${3:-}"
-    tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+    if [[ -n "$ROOT_TAGS_REPO" ]]; then   # manager releases are tagged in another repo: show its newest tag
+      tag="$(git ls-remote --tags "$ROOT_TAGS_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
+    else
+      tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+    fi
     [[ -n "$tag" ]] || tag="$(git -C "$WORK/$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)"
     code=""; [[ -f "$LOG" ]] && code="$(sed -nE 's/^-- [A-Za-z-]+ version( code)?: ([0-9]+) *$/\2/p' "$LOG" | head -1)"
     uapi="$(sed -nE 's/.*KERNEL_SU_UAPI_VERSION *= *([0-9]+).*/\1/p' "$WORK/$ROOT/uapi/supercall.h" 2>/dev/null | head -1)"
