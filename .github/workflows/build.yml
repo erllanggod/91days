@@ -19,6 +19,10 @@ on:
         description: MidoriSU + SUSFS
         type: boolean
         default: false
+      sukisu:
+        description: SukiSU-Nova + SUSFS
+        type: boolean
+        default: false
       vanilla:
         description: Vanilla
         type: boolean
@@ -84,6 +88,7 @@ jobs:
           [ "${{ inputs.finasu }}" = "true" ] && v+=(finasu)
           [ "${{ inputs.ksunext }}" = "true" ] && v+=(ksunext)
           [ "${{ inputs.midorisu }}" = "true" ] && v+=(midorisu)
+          [ "${{ inputs.sukisu }}" = "true" ] && v+=(sukisu)
           [ ${#v[@]} -gt 0 ] || { echo "no variant selected" >&2; exit 1; }
           r="$(printf '%s\n' "${v[@]}" | jq -R . | jq -sc .)"
           echo "matrix=$(jq -nc --argjson r "$r" --arg l "${{ inputs.lto }}" '{root: $r, lto: [$l]}')" >> "$GITHUB_OUTPUT"

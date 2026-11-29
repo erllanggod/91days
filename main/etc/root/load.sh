@@ -8,7 +8,7 @@ HERE="$PROJ/main/etc/root"
 WORK="${ROOT_WORK:-$PROJ/.build/root}"
 
 [[ -f "$HERE/ksu/$ROOT/$ROOT.sh" ]] || { echo "unknown root '$ROOT' (no $HERE/ksu/$ROOT/$ROOT.sh)" >&2; exit 1; }
-REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_TAGS_REPO=""
+REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_LOCAL_REFS=(); ROOT_TAGS_REPO=""
 root_dynamic_makevars() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
@@ -62,6 +62,11 @@ case "$CMD" in
         git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/remotes/origin/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
       done
     fi
+    # Kbuilds that count commits on a local branch (rev-list --count main): "<branch> <repo> <upstream branch>" -> refs/heads/<branch>.
+    for _o in ${ROOT_LOCAL_REFS[@]+"${ROOT_LOCAL_REFS[@]}"}; do
+      set -- $_o
+      git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/heads/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
+    done
     # extra source repos (pinned and scouted like the root) whose commits get applied on top of the root source
     for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do
       set -- $_e; _k="$1"; _r="$(pin_of "$_k")"
