@@ -1,5 +1,5 @@
 ROOT_LABEL="BakaSU"
-ROOT_REPO="https://github.com/erllanggod/BakaSU"
+ROOT_REPO="https://github.com/Baka-SU/BakaSU"
 ROOT_BRANCH="main"
 
 # main needs a newer SUSFS than FinaSU does, so it tracks the newer SUSFS pin.

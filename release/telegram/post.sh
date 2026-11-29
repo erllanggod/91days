@@ -49,12 +49,7 @@ BURL="$SRV/${GITHUB_REPOSITORY:-}/commit/$(git -C "$PROJ" rev-parse HEAD)"
 RURL="$SRV/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}"
 
 ROOT_LINE=""
-if [[ -n "$ROOT_NAME" ]]; then
-  _kv="$(sed -nE 's/.*KernelSU version: ([0-9]+).*/\1/p' "$OUT/build.log" | head -1)"
-  _kn="$(sed -nE 's/.*KernelSU version full: (v[0-9][^-@ ]*).*/\1/p' "$OUT/build.log" | head -1)"
-  _ku="$(sed -nE 's/.*KERNEL_SU_UAPI_VERSION *= *([0-9]+).*/\1/p' "$PROJ/.build/root/$ROOT_NAME/uapi/supercall.h" 2>/dev/null | head -1)"
-  ROOT_LINE="${ROOT_LABEL} ${_kn}${_kv:+ ($_kv${_ku:+/$_ku})}"
-fi
+[[ -z "$ROOT_NAME" ]] || ROOT_LINE="$("$PROJ/main/etc/root/load.sh" managerinfo "$ROOT_NAME" "$OUT/build.log")"
 
 BULLETS=("ADIOS I/O Scheduler" "Baseband Guard" "BORE Scheduler")
 [[ "$TAG" == *droidspaces* ]] && BULLETS+=("Droidspaces")

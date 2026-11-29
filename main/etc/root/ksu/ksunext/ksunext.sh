@@ -1,5 +1,5 @@
 ROOT_LABEL="KernelSU-Next"
-ROOT_REPO="https://github.com/erllanggod/KernelSU-Next"
+ROOT_REPO="https://github.com/pershoot/KernelSU-Next"
 ROOT_BRANCH="dev-susfs"
 
 # dev-susfs needs a newer SUSFS than FinaSU does, so it tracks its own SUSFS pin.

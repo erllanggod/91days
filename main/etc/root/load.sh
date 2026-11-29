@@ -68,6 +68,14 @@ case "$CMD" in
   components)
     echo "$ROOT $ROOT_REPO $ROOT_BRANCH"
     echo "$SUSFS_KEY $SUSFS_REPO $SUSFS_BRANCH" ;;
+  managerinfo)
+    # "<name> <tag> (<version code>[/<uapi>])", read from the root source that was built and the build log
+    LOG="${3:-}"
+    tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
+    [[ -n "$tag" ]] || tag="$(git -C "$WORK/$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)"
+    code=""; [[ -f "$LOG" ]] && code="$(sed -nE 's/^-- [A-Za-z-]+ version( code)?: ([0-9]+) *$/\2/p' "$LOG" | head -1)"
+    uapi="$(sed -nE 's/.*KERNEL_SU_UAPI_VERSION *= *([0-9]+).*/\1/p' "$WORK/$ROOT/uapi/supercall.h" 2>/dev/null | head -1)"
+    echo "$ROOT_LABEL ${tag}${code:+ ($code${uapi:+/$uapi})}" ;;
   susfs-version) cat "$WORK/susfs-version" 2>/dev/null || echo "-" ;;
   *) echo "unknown command '$CMD'" >&2; exit 2 ;;
 esac

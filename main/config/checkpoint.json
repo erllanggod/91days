@@ -1,10 +1,10 @@
 {
   "finasu": {
-    "good": "a85c03ab6be57fd1a81a6d345eb5aa8275652b42",
+    "good": "1627e52fdaf1bb5eeeb6ae763eb15c18a111511e",
     "bad": []
   },
   "ksunext": {
-    "good": "38b873ca8526328bc0221ac1e8340bb27768d998",
+    "good": "dc496e9d95c4d5142521457309a228a30ef92c31",
     "bad": []
   },
   "susfs": {
@@ -16,11 +16,11 @@
     "bad": []
   },
   "bakasu": {
-    "good": "63ad1ea3a90455dee9d77163cdafb028d8a90416",
+    "good": "99ff0a27ca5477180da6d70e7387b91b0a9aa5b7",
     "bad": []
   },
   "midorisu": {
-    "good": "7995d8cd3235ae586ed0ee84663f6b67ea8f47e5",
+    "good": "7d38e6275b6176afac958273c4bd95b529d2fe9b",
     "bad": []
   }
 }

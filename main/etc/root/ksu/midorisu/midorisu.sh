@@ -1,5 +1,5 @@
 ROOT_LABEL="MidoriSU"
-ROOT_REPO="https://github.com/erllanggod/KernelSU"
+ROOT_REPO="https://github.com/midori01/KernelSU"
 ROOT_BRANCH="main"
 
 # main has no built-in SUSFS, so the glue (Kconfig, hooks, supercall) is applied as a patch on top of the pin.

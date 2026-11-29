@@ -1,5 +1,5 @@
 ROOT_LABEL="FinaSU"
-ROOT_REPO="https://github.com/erllanggod/FinaSU"
+ROOT_REPO="https://github.com/LyraVoid/FinaSU"
 ROOT_BRANCH="master"
 
 ROOT_MAKEVARS=(
