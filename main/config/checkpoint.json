@@ -1,7 +1,9 @@
 {
   "finasu": {
     "good": "1627e52fdaf1bb5eeeb6ae763eb15c18a111511e",
-    "bad": []
+    "bad": [
+      "a5d5e2fba01986ef2036bdd44b209034c880c728"
+    ]
   },
   "ksunext": {
     "good": "038d337d07a856891758ad72b246374d89dccccd",
