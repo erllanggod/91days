@@ -5,7 +5,9 @@
   },
   "ksunext": {
     "good": "038d337d07a856891758ad72b246374d89dccccd",
-    "bad": []
+    "bad": [
+      "8da1b1a82557713259cf3db221618b00d12fa1f5"
+    ]
   },
   "susfs": {
     "good": "f98f08223bbf469cc0a1542166383d253557fc32",
