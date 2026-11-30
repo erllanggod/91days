@@ -165,6 +165,7 @@ if [[ "$GATE_ONLY" == 0 ]]; then
   if [[ -n "$HZ_PATCH" ]]; then
     git -C "$KERNEL_SRC" apply "$HZ_PATCH" || die "hz patch $(basename "$HZ_PATCH") failed to apply"
   fi
+  python3 "$PROJ/main/etc/modbypass/patch.py" "$KERNEL_SRC/kernel/module/version.c" || die "module bypass patch failed"
 
   step "Generating GKI ABI symbol whitelist ($KOUT/abi_symbollist.raw)"
   {
