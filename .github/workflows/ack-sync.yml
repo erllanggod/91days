@@ -1,0 +1,118 @@
+name: Sync ACK LTS
+
+on:
+  workflow_dispatch:
+    inputs:
+      ack_branch:
+        description: ACK mirror branch in the kernel repo to merge
+        default: android15-6.6-lts
+      anchor:
+        description: ACK commit the kernel is based on (empty = KERNEL_COMMON_UPSTREAM_REF in main/config/pins.lock)
+        default: ""
+      push:
+        description: Push the result to a new branch (off = dry run, report only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KERNEL_REPO: erllanggod/qwerty
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: b
+          sparse-checkout: |
+            main/config
+            main/etc/resolve
+          persist-credentials: false
+
+      - name: Fetch the kernel repo and the ACK mirror
+        env:
+          TOKEN: ${{ secrets.KMI_TOKEN }}
+        run: |
+          set -eo pipefail
+          git config --global user.name "Bot Dump"
+          git config --global user.email "355076605+erllanggod@users.noreply.github.com"
+          git config --global http.version HTTP/1.1
+          git clone -q --no-checkout "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" k
+          cd k
+          git remote set-url origin "https://github.com/${KERNEL_REPO}.git"
+          git rev-parse --verify -q "refs/remotes/origin/${{ inputs.ack_branch }}" >/dev/null || { echo "::error::mirror branch ${{ inputs.ack_branch }} not found in ${KERNEL_REPO}"; exit 1; }
+          git update-ref refs/remotes/ack/lts "refs/remotes/origin/${{ inputs.ack_branch }}"
+          echo "ACK mirror: $(git rev-list --count ack/lts) commits, $(git show ack/lts:Makefile | sed -n 2,4p | tr '\n' ' ')"
+          echo "kernel main: $(git show origin/main:Makefile | sed -n 2,4p | tr '\n' ' ')"
+
+      - name: Find the ACK commit the kernel is based on
+        run: |
+          set -eo pipefail
+          cd k
+          pin="${{ inputs.anchor }}"
+          [ -n "$pin" ] || pin="$(sed -n 's/^KERNEL_COMMON_UPSTREAM_REF="\(.*\)"$/\1/p' ../b/main/config/pins.lock)"
+          [ -n "$pin" ] || { echo "::error::no anchor given and none in pins.lock"; exit 1; }
+          git merge-base --is-ancestor "$pin" ack/lts || { echo "::error::${pin:0:12} is not in the ACK mirror"; exit 1; }
+          echo "anchor: ${pin:0:12} ($(git log -1 --format='%cs %s' "$pin" | cut -c1-80))"
+          echo "$pin" > ../anchor
+
+      - name: Merge ACK into a new branch
+        id: merge
+        run: |
+          set -eo pipefail
+          cd k
+          anchor="$(cat ../anchor)"
+          sub="$(git show ack/lts:Makefile | sed -n 's/^SUBLEVEL = //p')"
+          cur="$(git show origin/main:Makefile | sed -n 's/^SUBLEVEL = //p')"
+          if [ "$sub" = "$cur" ] && [ "$(git rev-parse ack/lts)" = "$anchor" ]; then
+            echo "ACK is still at the kernel's sublevel ($cur) and has nothing newer. Nothing to do."
+            echo "result=none" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git checkout -q -b sync "$(git commit-tree "origin/main^{tree}" -p origin/main -p "$anchor" -m "Link ACK ${anchor:0:12} as merge base (tree unchanged)")"
+          if git merge --no-edit -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})" ack/lts; then
+            echo "merge: clean"
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+            echo "branch=lts-6.6.${sub}" >> "$GITHUB_OUTPUT"
+            git diff --shortstat origin/main HEAD
+          else
+            res="$GITHUB_WORKSPACE/b/main/etc/resolve"
+            left=0
+            for f in $(git diff --name-only --diff-filter=U); do
+              r="$res/${f//\//__}.py"
+              if [ -f "$r" ] && python3 "$r" "$f"; then
+                git add "$f"
+              else
+                left=1
+              fi
+            done
+            if [ "$left" = 0 ]; then
+              git commit -q -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})"
+              echo "merge: resolved"
+              echo "result=clean" >> "$GITHUB_OUTPUT"
+              echo "branch=lts-6.6.${sub}" >> "$GITHUB_OUTPUT"
+              git diff --shortstat origin/main HEAD
+            else
+              echo "::warning::merge has conflicts:"
+              git diff --name-only --diff-filter=U
+              git diff --diff-filter=U -U12
+              echo "result=conflict" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Push to a new branch (never main)
+        if: inputs.push && steps.merge.outputs.result == 'clean'
+        env:
+          TOKEN: ${{ secrets.KMI_TOKEN }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+        run: |
+          set -eo pipefail
+          cd k
+          case "$BRANCH" in lts-6.6.*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1;; esac
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "::error::branch $BRANCH already exists in the kernel repo; not overwriting it"; exit 1
+          fi
+          git push "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          echo "pushed ${BRANCH} ($(git rev-parse --short HEAD))"
