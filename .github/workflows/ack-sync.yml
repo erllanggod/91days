@@ -38,7 +38,7 @@ jobs:
         run: |
           set -eo pipefail
           git config --global user.name "Bot Dump"
-          git config --global user.email "355076605+erllanggod@users.noreply.github.com"
+          git config --global user.email "bot@dumpc2j.invalid"
           git config --global http.version HTTP/1.1
           git clone -q --no-checkout "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" k
           cd k
