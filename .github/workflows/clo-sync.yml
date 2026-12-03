@@ -1,0 +1,152 @@
+name: Sync CLO LTS
+
+on:
+  workflow_dispatch:
+    inputs:
+      clo_branch:
+        description: Pure CLO base branch in erllanggod/clo91
+        default: kernel.lnx.6.6.r17-rel
+      ack_branch:
+        description: ACK LTS branch to merge
+        default: android15-6.6-lts
+      anchor:
+        description: ACK commit the CLO branch is based on (empty = android/ACK_SHA in CLO branch)
+        default: ""
+      set_main:
+        description: Also fast-forward main to the merged branch
+        type: boolean
+        default: false
+      push:
+        description: Push the result to lts-6.6.<sublevel> (off = dry run, report only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      KERNEL_REPO: erllanggod/clo91
+      ACK_URL: https://android.googlesource.com/kernel/common
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: b
+          sparse-checkout: |
+            main/etc/tree/clo
+            main/etc/resolve
+          persist-credentials: false
+
+      - name: Fetch CLO repo and upstream ACK LTS
+        env:
+          TOKEN: ${{ secrets.KMI_TOKEN }}
+        run: |
+          set -eo pipefail
+          git config --global user.name "erllanggod"
+          git config --global user.email "erllanggod@users.noreply.github.com"
+          git config --global http.version HTTP/1.1
+          git clone -q --no-checkout "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" k
+          cd k
+          git remote set-url origin "https://github.com/${KERNEL_REPO}.git"
+          git rev-parse --verify -q "refs/remotes/origin/${{ inputs.clo_branch }}" >/dev/null || {
+            echo "::error::CLO branch ${{ inputs.clo_branch }} not found in ${KERNEL_REPO}"; exit 1
+          }
+          for i in 1 2 3 4 5; do
+            git fetch -q --no-tags "$ACK_URL" "+refs/heads/${{ inputs.ack_branch }}:refs/remotes/ack/lts" && break
+            [ "$i" = 5 ] && exit 1
+            sleep 20
+          done
+          echo "CLO base  : $(git rev-parse --short=12 "origin/${{ inputs.clo_branch }}") ($(git show "origin/${{ inputs.clo_branch }}:Makefile" | sed -n 2,4p | tr '\n' ' '))"
+          echo "ACK target: $(git rev-parse --short=12 ack/lts) ($(git show ack/lts:Makefile | sed -n 2,4p | tr '\n' ' '))"
+
+      - name: Resolve ACK merge-base anchor
+        run: |
+          set -eo pipefail
+          cd k
+          pin="${{ inputs.anchor }}"
+          [ -n "$pin" ] || pin="$(git show "origin/${{ inputs.clo_branch }}:android/ACK_SHA" 2>/dev/null | head -n1 | tr -d '\r\n ' || true)"
+          [ -n "$pin" ] || pin="$(sed -n 's/^TREE_UPSTREAM_REF="\(.*\)"$/\1/p' ../b/main/etc/tree/clo/clo.sh)"
+          [ -n "$pin" ] || { echo "::error::no anchor given and no android/ACK_SHA found"; exit 1; }
+          git merge-base --is-ancestor "$pin" ack/lts || { echo "::error::${pin:0:12} is not in ${ACK_URL} ${{ inputs.ack_branch }}"; exit 1; }
+          echo "anchor: ${pin} ($(git log -1 --format='%cs %s' "$pin" | cut -c1-80))"
+          echo "$pin" > ../anchor
+
+      - name: Merge ACK LTS into CLO
+        id: merge
+        run: |
+          set -eo pipefail
+          cd k
+          anchor="$(cat ../anchor)"
+          base="origin/${{ inputs.clo_branch }}"
+          sub="$(git show ack/lts:Makefile | sed -n 's/^SUBLEVEL = //p')"
+          cur="$(git show "${base}:Makefile" | sed -n 's/^SUBLEVEL = //p')"
+          ack_tip="$(git rev-parse ack/lts)"
+          echo "ack_sha=${ack_tip}" >> "$GITHUB_OUTPUT"
+          echo "sublevel=${sub}" >> "$GITHUB_OUTPUT"
+          if [ "$sub" = "$cur" ] && [ "$ack_tip" = "$anchor" ]; then
+            echo "ACK is still at CLO's sublevel ($cur) and has nothing newer. Nothing to do."
+            echo "result=none" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git merge-base --is-ancestor "$anchor" "$base"; then
+            echo "verified native git ancestor merge-base: $(git merge-base "$base" ack/lts)"
+            git checkout -q -b sync "$base"
+          else
+            echo "linking grafted anchor ${anchor:0:12} as merge base"
+            git checkout -q -b sync "$(git commit-tree "${base}^{tree}" -p "$base" -p "$anchor" -m "Link ACK ${anchor:0:12} as merge base (tree unchanged)")"
+          fi
+          if git merge --no-edit -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})" ack/lts; then
+            echo "merge: clean"
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+            echo "branch=lts-6.6.${sub}" >> "$GITHUB_OUTPUT"
+            echo "merged_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            git diff --shortstat "$base" HEAD
+          else
+            res="$GITHUB_WORKSPACE/b/main/etc/resolve/clo"
+            left=0
+            for f in $(git diff --name-only --diff-filter=U); do
+              r="$res/${f//\//__}.py"
+              if [ -f "$r" ] && python3 "$r" "$f"; then
+                git add "$f"
+                echo "resolved via clo/${f//\//__}.py: $f"
+              else
+                left=1
+              fi
+            done
+            if [ "$left" = 0 ]; then
+              git commit -q -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})"
+              echo "merge: resolved"
+              echo "result=clean" >> "$GITHUB_OUTPUT"
+              echo "branch=lts-6.6.${sub}" >> "$GITHUB_OUTPUT"
+              echo "merged_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              git diff --shortstat "$base" HEAD
+            else
+              echo "::warning::merge has conflicts:"
+              git diff --name-only --diff-filter=U
+              git diff --diff-filter=U -U15
+              echo "result=conflict" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Push merged branch to erllanggod/clo91
+        if: inputs.push && steps.merge.outputs.result == 'clean'
+        env:
+          TOKEN: ${{ secrets.KMI_TOKEN }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          SET_MAIN: ${{ inputs.set_main }}
+        run: |
+          set -eo pipefail
+          cd k
+          case "$BRANCH" in lts-6.6.*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1;; esac
+          url="https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git"
+          if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
+            echo "::error::branch $BRANCH already exists in ${KERNEL_REPO}; not overwriting it"; exit 1
+          fi
+          git push "$url" "HEAD:refs/heads/${BRANCH}"
+          echo "pushed ${BRANCH} ($(git rev-parse HEAD))"
+          if [ "$SET_MAIN" = "true" ]; then
+            git push "$url" "HEAD:refs/heads/main"
+            echo "updated main to $(git rev-parse HEAD)"
+          fi
