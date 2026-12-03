@@ -41,7 +41,24 @@ case "$CMD" in
     [[ -n "$ROOT_REF" && -n "$SUSFS_REF" ]] || { echo "no pin for '$ROOT' / '$SUSFS_KEY' in $CHECKPOINT" >&2; exit 1; }
     fetch_pin "$SUSFS_REPO" "$SUSFS_REF" "$WORK/susfs" shallow
     patch="$HERE/susfs/$SUSFS_PATCH.patch"
-    git -C "$KSRC" apply --check "$patch" 2>/dev/null || { echo "susfs: $SUSFS_PATCH.patch does not apply cleanly" >&2; exit 1; }
+    if ! git -C "$KSRC" apply --check "$patch" 2>/dev/null; then
+      adapted="$WORK/$SUSFS_PATCH.adapted.patch"
+      python3 - "$patch" "$adapted" <<'PY'
+import sys
+txt = open(sys.argv[1]).read()
+txt = txt.replace(
+    " \tmnt->mnt.mnt_flags &= ~(MNT_WRITE_HOLD|MNT_MARKED|MNT_INTERNAL|MNT_UMOUNT);\n",
+    " \tmnt->mnt.mnt_flags &= ~(MNT_WRITE_HOLD|MNT_MARKED|MNT_INTERNAL);\n",
+)
+txt = txt.replace(
+    " \t\t\t\t  STATX_ATTR_DAX |\n \t\t\t\t  STATX_ATTR_VERITY);\n",
+    " \tstat->attributes_mask |= (STATX_ATTR_AUTOMOUNT |\n \t\t\t\t  STATX_ATTR_DAX);\n",
+)
+open(sys.argv[2], "w").write(txt)
+PY
+      git -C "$KSRC" apply --check "$adapted" 2>/dev/null || { echo "susfs: $SUSFS_PATCH.patch does not apply cleanly" >&2; exit 1; }
+      patch="$adapted"
+    fi
     git -C "$KSRC" apply --whitespace=nowarn "$patch"
     SUSFS_VERSION="$(sed -nE 's/^#define SUSFS_VERSION +"([^"]+)".*/\1/p' "$WORK/susfs/kernel_patches/include/linux/susfs.h" | head -1)"
     echo "${SUSFS_VERSION:-unknown}" > "$WORK/susfs-version"

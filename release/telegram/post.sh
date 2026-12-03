@@ -3,6 +3,7 @@ set -euo pipefail
 
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TAG="${1:?usage: release/telegram/post.sh <tag>}"
+TREE="${TREE:-qwerty}"
 
 source "$PROJ/main/branding/device.conf"
 : "${TELEGRAM_TOKEN:?TELEGRAM_TOKEN is empty}"
@@ -51,13 +52,10 @@ RURL="$SRV/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}"
 ROOT_LINE=""
 [[ -z "$ROOT_NAME" ]] || ROOT_LINE="$("$PROJ/main/etc/root/load.sh" managerinfo "$ROOT_NAME" "$OUT/build.log")"
 
-BULLETS=("ADIOS I/O Scheduler" "Baseband Guard" "BORE Scheduler")
+mapfile -t BULLETS < <("$PROJ/main/etc/tree/load.sh" bullets "$TREE")
 [[ "$TAG" == *droidspaces* ]] && BULLETS+=("Droidspaces")
-BULLETS+=("kcompressd + le9uo")
 [[ "$TAG" == *bypasscharging* ]] && BULLETS+=("Bypass Charging")
 [[ "$TAG" == *-nomount* ]] && BULLETS+=("NoMount $("$PROJ/main/addons/load.sh" version nomount 2>/dev/null || true)")
-BULLETS+=("Boeffla Wakelock Blocker" "Re:Kernel" "SSS CPU Governor")
-BULLETS+=("NTSync" "Reflex CPU Governor")
 [[ -n "$ROOT_NAME" ]] && BULLETS+=("SuSFS $SUSFS_VERSION")
 LTO_LABEL="No LTO"
 for _l in "$PROJ"/main/etc/lto/*/; do
@@ -69,10 +67,11 @@ for _h in "$PROJ"/main/etc/hz/*/; do
   _n="$(basename "$_h")"
   [[ "$TAG" == *-"$_n" || "$TAG" == *-"$_n"-* ]] && HZ_LABEL="$("$PROJ/main/etc/hz/load.sh" label "$_n")"
 done
-BULLETS+=("$HZ_LABEL" "TCP: BBRv3, Brutal" "$LTO_LABEL")
+BULLETS+=("$HZ_LABEL" "$LTO_LABEL")
 mapfile -t BULLETS < <(printf '%s\n' "${BULLETS[@]}" | LC_ALL=C sort -f)
 
 CAPTION="${BRAND} ${KERNEL_VER}"
+[[ "$TREE" == qwerty ]] || CAPTION+=" (${TREE^^})"
 [[ -n "$ROOT_LINE" ]] && CAPTION+=$'\n'"$ROOT_LINE"
 CAPTION+=$'\n'
 for b in "${BULLETS[@]}"; do CAPTION+=$'\n'"• $b"; done

@@ -4,8 +4,9 @@ PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$PROJ"
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 VARIANT="${1:-vanilla}"
+TREE="${TREE:-qwerty}"
 source "$PROJ/main/branding/device.conf"
-source "$PROJ/main/config/pins.lock"
+[[ -f "$PROJ/main/config/pins.lock" ]] && source "$PROJ/main/config/pins.lock"
 
 STAGED="$PROJ/.build/staged-$VARIANT"
 OUT="$PROJ/out/$VARIANT"
@@ -92,7 +93,9 @@ for _r in "$PROJ"/main/etc/root/ksu/*/; do
   _n="$(basename "$_r")"
   [[ "$VARIANT" == *-"$_n" ]] && LABEL="$("$PROJ/main/etc/root/load.sh" label "$_n")-SUSFS"
 done
-ZIP="$PROJ/dist/${BRAND}-${LABEL}-${STAMP}.zip"
+TREE_PREFIX=""
+[[ "$TREE" == qwerty ]] || TREE_PREFIX="-${TREE^^}"
+ZIP="$PROJ/dist/${BRAND}${TREE_PREFIX}-${LABEL}-${STAMP}.zip"
 rm -f "$ZIP"
 ( cd "$AK" && zip -r9 "$ZIP" . -x '.git*' >/dev/null )
 ( cd "$PROJ/dist" && sha256sum "$(basename "$ZIP")" > SHA256SUMS )

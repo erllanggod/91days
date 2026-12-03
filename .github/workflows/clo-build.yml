@@ -1,0 +1,219 @@
+name: maketr0uble-clo
+
+on:
+  workflow_dispatch:
+    inputs:
+      bakasu:
+        description: BakaSU + SUSFS
+        type: boolean
+        default: false
+      finasu:
+        description: FinaSU + SUSFS
+        type: boolean
+        default: false
+      ksunext:
+        description: KernelSU-Next + SUSFS
+        type: boolean
+        default: false
+      midorisu:
+        description: MidoriSU + SUSFS
+        type: boolean
+        default: false
+      sukisu:
+        description: SukiSU-Nova + SUSFS
+        type: boolean
+        default: false
+      vanilla:
+        description: Vanilla (Pure CLO)
+        type: boolean
+        default: true
+      clang:
+        description: CFrontend
+        type: choice
+        options:
+          - aosp
+          - cbl
+          - neutron
+        default: aosp
+      hz:
+        description: TFreq
+        type: choice
+        options:
+          - balance
+          - performance
+          - ultra
+        default: balance
+      lto:
+        description: CBackend
+        type: choice
+        options:
+          - none
+          - thin
+        default: none
+      telegram:
+        description: Post release zip to Telegram
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TREE: clo
+  CBL_VERSION: latest
+  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz
+  MAGISK_URL: https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk
+  KERNEL_REF: ddc0554e2044abf7318c2546f0ab8f7f40105f36
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          v=()
+          [ "${{ inputs.vanilla }}" = "true" ] && v+=(none)
+          [ "${{ inputs.bakasu }}" = "true" ] && v+=(bakasu)
+          [ "${{ inputs.finasu }}" = "true" ] && v+=(finasu)
+          [ "${{ inputs.ksunext }}" = "true" ] && v+=(ksunext)
+          [ "${{ inputs.midorisu }}" = "true" ] && v+=(midorisu)
+          [ "${{ inputs.sukisu }}" = "true" ] && v+=(sukisu)
+          [ ${#v[@]} -gt 0 ] || { echo "no variant selected" >&2; exit 1; }
+          r="$(printf '%s\n' "${v[@]}" | jq -R . | jq -sc .)"
+          echo "matrix=$(jq -nc --argjson r "$r" --arg l "${{ inputs.lto }}" '{root: $r, lto: [$l]}')" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: clo ${{ matrix.root == 'none' && 'vanilla' || matrix.root }} (${{ matrix.lto == 'none' && 'no LTO' || matrix.lto }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Start timer
+        run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout builder
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout pure CLO kernel source (private)
+        uses: actions/checkout@v4
+        with:
+          repository: erllanggod/clo91
+          ref: ${{ env.KERNEL_REF }}
+          token: ${{ secrets.KMI_TOKEN }}
+          path: .build/kernel-src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout KMI reference material (private)
+        uses: actions/checkout@v4
+        with:
+          repository: erllanggod/88days-KMI
+          token: ${{ secrets.KMI_TOKEN }}
+          path: .build/kmi
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Point the build at the KMI material
+        run: |
+          {
+            echo "KMI_REF_TREE=$GITHUB_WORKSPACE/.build/kmi/kmi-ref"
+            echo "KMI_REF_SYSTEM_TREE=$GITHUB_WORKSPACE/.build/kmi/kmi-ref-system"
+            echo "STOCK_SYMVERS=$GITHUB_WORKSPACE/.build/kmi/stock/stock.symvers"
+            echo "CLANG_DIR=$GITHUB_WORKSPACE/.build/clang"
+          } >> "$GITHUB_ENV"
+          test "$(find .build/kmi/kmi-ref .build/kmi/kmi-ref-system -name '*.ko' | wc -l)" -ge 900
+          test "$(wc -l < .build/kmi/stock/stock.symvers)" -eq 9090
+
+      - name: Install dependencies
+        run: .github/runner/deps.sh
+
+      - name: Fetch Android clang r510928
+        if: inputs.clang == 'aosp'
+        run: prep/aosp.sh .build/clang
+
+      - name: Fetch ClangBuiltLinux clang
+        if: inputs.clang == 'cbl'
+        run: prep/cbl.sh .build/clang
+
+      - name: Fetch Neutron clang (latest)
+        if: inputs.clang == 'neutron'
+        run: prep/neutron.sh .build/clang
+
+      - name: Fetch arm64 AnyKernel tools (magiskboot, busybox, magiskpolicy)
+        run: .github/runner/tools.sh
+
+      - name: Resolve build tag
+        run: |
+          flags="--tree clo"; tag="vanilla"
+          if [ "${{ inputs.hz }}" != "balance" ]; then
+            flags="$flags --hz ${{ inputs.hz }}"; tag="$tag-${{ inputs.hz }}"
+          fi
+          if [ "${{ matrix.lto }}" != "none" ]; then
+            flags="$flags --lto ${{ matrix.lto }}"; tag="$tag-${{ matrix.lto }}"
+          fi
+          if [ "${{ matrix.root }}" != "none" ]; then
+            flags="$flags --root ${{ matrix.root }}"; tag="$tag-${{ matrix.root }}"
+          fi
+          echo "CLANG_FAMILY=${{ inputs.clang }}" >> "$GITHUB_ENV"
+          echo "BUILD_FLAGS=$flags" >> "$GITHUB_ENV"
+          echo "BUILD_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .build/ccache
+          key: ccache-clo-${{ inputs.clang }}-${{ matrix.lto }}-${{ github.run_id }}-${{ matrix.root }}
+          restore-keys: |
+            ccache-clo-${{ inputs.clang }}-${{ matrix.lto }}-
+
+      - name: Resolve pinned root and SUSFS commits
+        if: matrix.root != 'none'
+        env:
+          SCOUT: off
+        run: .github/runner/scout.sh ${{ matrix.root }}
+
+      - name: Build + KMI gates
+        id: build
+        env:
+          KOUT: ${{ github.workspace }}/.build/out
+        run: ./build.sh vanilla $BUILD_FLAGS
+
+      - name: Trim ccache
+        if: always()
+        run: ccache --cleanup 2>/dev/null || true
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.build/ccache
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .build/ccache
+          key: ccache-clo-${{ inputs.clang }}-${{ matrix.lto }}-${{ github.run_id }}-${{ matrix.root }}
+
+      - name: Package AnyKernel3 zip
+        run: release/package.sh "$BUILD_TAG"
+
+      - name: Upload AnyKernel3 zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clo-${{ env.BUILD_TAG }}-${{ github.run_number }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Post to Telegram
+        if: inputs.telegram
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.GRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: release/telegram/post.sh "$BUILD_TAG"

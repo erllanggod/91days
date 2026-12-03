@@ -11,10 +11,11 @@ ok()   { echo "$(c '1;32')✓$(c 0) $*"; }
 warn() { echo "$(c '1;33')⚠$(c 0) $*" >&2; }
 die()  { echo "$(c '1;31')✗ ERROR: $*$(c 0)" >&2; exit 1; }
 
-VARIANT=""; GATE_ONLY=0; BYPASS="${BYPASS:-0}"; DROIDSPACES="${DROIDSPACES:-0}"; NOMOUNT="${NOMOUNT:-0}"; ROOT="${ROOT:-}"; LTO="${LTO:-none}"; HZ_MODE="${HZ_MODE:-balance}"; JOBS="${JOBS:-$(nproc)}"
+VARIANT=""; TREE="${TREE:-qwerty}"; GATE_ONLY=0; BYPASS="${BYPASS:-0}"; DROIDSPACES="${DROIDSPACES:-0}"; NOMOUNT="${NOMOUNT:-0}"; ROOT="${ROOT:-}"; LTO="${LTO:-none}"; HZ_MODE="${HZ_MODE:-balance}"; JOBS="${JOBS:-$(nproc)}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     vanilla)     VARIANT="$1" ;;
+    --tree)      shift; TREE="${1:-}" ;;
     --gate-only) GATE_ONLY=1 ;;
     --bypasscharging) BYPASS=1 ;;
     --droidspaces) DROIDSPACES=1 ;;
@@ -27,11 +28,12 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-[[ -n "$VARIANT" ]] || die "usage: ./build.sh vanilla [--bypasscharging] [--droidspaces] [--nomount] [--root finasu] [--hz balance|performance|ultra] [--lto none|thin] [--gate-only] [--jobs N]"
+[[ -n "$VARIANT" ]] || die "usage: ./build.sh vanilla [--tree qwerty|clo] [--bypasscharging] [--droidspaces] [--nomount] [--root finasu] [--hz balance|performance|ultra] [--lto none|thin] [--gate-only] [--jobs N]"
 
 [[ -f "$PROJ/main/branding/device.conf" ]] || die "missing $PROJ/main/branding/device.conf"
 source "$PROJ/main/branding/device.conf"
 [[ -f "$PROJ/main/config/pins.lock" ]] && source "$PROJ/main/config/pins.lock"
+[[ -f "$PROJ/main/etc/tree/$TREE/$TREE.sh" ]] || die "unknown tree '$TREE'"
 
 [[ "${MODULE_LAYOUT:-}" =~ ^0x[0-9a-fA-F]{8}$ ]] || die \
   "main/branding/device.conf MODULE_LAYOUT is empty or not an 8-digit hex CRC ('${MODULE_LAYOUT:-}')"
@@ -43,8 +45,13 @@ for v in PROJ KERNEL_SRC KMI_REF_TREE KMI_REF_SYSTEM_TREE CLANG_DIR; do
 done
 
 TAG="$VARIANT"
-BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds)
-ADDONS=(baseband-guard boeffla rekernel sss tcpbrutal)
+mapfile -t BACKPORTS < <("$PROJ/main/etc/tree/load.sh" backports "$TREE")
+mapfile -t ADDONS < <("$PROJ/main/etc/tree/load.sh" addons "$TREE")
+TREE_DEFCONFIG="$("$PROJ/main/etc/tree/load.sh" defconfig "$TREE")"
+TREE_SERIES="$("$PROJ/main/etc/tree/load.sh" series "$TREE")"
+TREE_BRANCH="$("$PROJ/main/etc/tree/load.sh" branch "$TREE")"
+TREE_LABEL="$("$PROJ/main/etc/tree/load.sh" label "$TREE")"
+read -r TREE_REF TREE_UPSTREAM_REF < <("$PROJ/main/etc/tree/load.sh" pin "$TREE")
 [[ "$BYPASS" == 1 ]] && { ADDONS+=(bypasscharging); TAG="$TAG-bypasscharging"; }
 [[ "$DROIDSPACES" == 1 ]] && { ADDONS+=(droidspace); TAG="$TAG-droidspaces"; }
 [[ "$NOMOUNT" == 1 ]] && { ADDONS+=(nomount); TAG="$TAG-nomount"; }
@@ -55,18 +62,18 @@ ADDONS=(baseband-guard boeffla rekernel sss tcpbrutal)
 [[ -z "$ROOT" || -f "$PROJ/main/etc/root/ksu/$ROOT/$ROOT.sh" ]] || die "unknown root '$ROOT'"
 [[ -n "$ROOT" ]] && TAG="$TAG-$ROOT"
 
-hdr "$DEVICE_FULL_LABEL — variant: $TAG"
+hdr "$DEVICE_FULL_LABEL — variant: $TAG ($TREE_LABEL)"
 
 [[ -f "$KERNEL_SRC/Makefile" ]] || die "no kernel source at $KERNEL_SRC/Makefile"
 for _t in bin/clang bin/clang++ bin/llvm-ar bin/llvm-strip bin/llvm-objcopy bin/ld.lld; do
   [[ -x "$CLANG_DIR/$_t" ]] || die "CLANG_DIR=$CLANG_DIR missing executable $_t"
 done
 
-if [[ -n "${KERNEL_COMMON_REF:-}" ]]; then
+if [[ -n "${TREE_REF:-}" && "$TREE_REF" != "-" ]]; then
   _cur="$(git -C "$KERNEL_SRC" rev-parse HEAD 2>/dev/null || echo unknown)"
-  if [[ "$_cur" != "$KERNEL_COMMON_REF" && "$_cur" != "${KERNEL_COMMON_UPSTREAM_REF:-}" ]]; then
-    die "KERNEL_SRC is at ${_cur:0:12} but main/config/pins.lock pins ${KERNEL_COMMON_REF:0:12} (upstream ${KERNEL_COMMON_UPSTREAM_REF:0:12}).
-  Restore with: git -C $KERNEL_SRC checkout $KERNEL_COMMON_REF"
+  if [[ "$_cur" != "$TREE_REF" && "$_cur" != "${TREE_UPSTREAM_REF:-}" ]]; then
+    die "KERNEL_SRC ($TREE) is at ${_cur:0:12} but pinned to ${TREE_REF:0:12} (upstream ${TREE_UPSTREAM_REF:0:12}).
+  Restore with: git -C $KERNEL_SRC checkout $TREE_REF"
   fi
 fi
 
@@ -95,7 +102,7 @@ NKO_SYSTEM="$(find "$KMI_REF_SYSTEM_TREE" -name '*.ko' 2>/dev/null | wc -l)"
 [[ -f "$STOCK_SYMVERS" ]] || die "missing $STOCK_SYMVERS"
 NSTOCK_SYMS="$(wc -l < "$STOCK_SYMVERS")"
 
-echo "   source        : Linux $KSRC_VER @ $KSRC_REF (android15-6.6-lts, KMI_GENERATION=$KMI_GEN)"
+echo "   source        : Linux $KSRC_VER @ $KSRC_REF ($TREE_BRANCH, KMI_GENERATION=$KMI_GEN)"
 echo "   clang         : $("$CLANG_DIR/bin/clang" --version | head -1)"
 echo "   pahole        : $(pahole --version 2>/dev/null || echo unknown)"
 echo "   release       : $EXPECT_REL (${KBUILD_BUILD_USER}@${KBUILD_BUILD_HOST})"
@@ -161,6 +168,7 @@ if [[ "$GATE_ONLY" == 0 ]]; then
   prepare_source
   trap cleanup_source EXIT
 
+  "$PROJ/main/etc/tree/load.sh" apply "$TREE" "$KERNEL_SRC" || die "tree '$TREE' setup failed"
   git -C "$KERNEL_SRC" apply "$PROJ/main/etc/banner/single-url.patch" || die "banner patch failed to apply"
   HZ_PATCH="$("$PROJ/main/etc/hz/load.sh" patch "$HZ_MODE")"
   if [[ -n "$HZ_PATCH" ]]; then
@@ -185,12 +193,12 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     die "gki_defconfig failed"
   }
 
-  for b in "${BACKPORTS[@]}"; do
+  for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do
     step "Applying backport: $b"
     "$PROJ/main/backports/load.sh" apply "$b" "$KERNEL_SRC" || die "backport $b failed to apply"
   done
 
-  for a in "${ADDONS[@]}"; do
+  for a in ${ADDONS[@]+"${ADDONS[@]}"}; do
     step "Applying addon: $a"
     "$PROJ/main/addons/load.sh" apply "$a" "$KERNEL_SRC" || die "addon $a failed to apply"
   done
@@ -200,7 +208,7 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     "$PROJ/main/etc/root/load.sh" apply "$ROOT" "$KERNEL_SRC" || die "root $ROOT failed to integrate"
   fi
 
-  FRAGS=("$PROJ/main/config/vanilla_defconfig")
+  FRAGS=("$TREE_DEFCONFIG")
   SOFT_FRAGS=()
   if [[ -n "$ROOT" ]]; then
     "$PROJ/main/etc/root/load.sh" required "$ROOT" > "$KOUT/root-$ROOT.required"
@@ -212,13 +220,13 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     "$PROJ/main/etc/lto/load.sh" required "$LTO" > "$KOUT/lto-$LTO.required"
     FRAGS+=("$KOUT/lto-$LTO.required")
   fi
-  for b in "${BACKPORTS[@]}"; do
+  for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do
     "$PROJ/main/backports/load.sh" required "$b" > "$KOUT/backport-$b.required"
     "$PROJ/main/backports/load.sh" optional "$b" > "$KOUT/backport-$b.optional"
     [[ -s "$KOUT/backport-$b.required" ]] && FRAGS+=("$KOUT/backport-$b.required")
     [[ -s "$KOUT/backport-$b.optional" ]] && SOFT_FRAGS+=("$KOUT/backport-$b.optional")
   done
-  for a in "${ADDONS[@]}"; do
+  for a in ${ADDONS[@]+"${ADDONS[@]}"}; do
     "$PROJ/main/addons/load.sh" required "$a" > "$KOUT/addon-$a.required"
     "$PROJ/main/addons/load.sh" optional "$a" > "$KOUT/addon-$a.optional"
     FRAGS+=("$KOUT/addon-$a.required")
@@ -313,18 +321,22 @@ while IFS= read -r l; do
   esac
 done < "$OUT/composed_defconfig"
 
+NPROBES=0
 while read -r p cfg sym; do
   [[ "$cfg" == "-" ]] || grep -qx "$cfg=y" "$DOTCFG" || MISS+="  $p: $cfg is not =y"$'\n'
-  [[ "$sym" == "-" ]] || awk -v s="$sym" '$3==s{f=1} END{exit !f}' "$SMAP" \
-    || MISS+="  $p: probe symbol '$sym' missing from System.map"$'\n'
-done < <({ awk '!/^[[:space:]]*(#|$)/' "$PROJ/main/etc/cpatch/series"
+  if [[ "$sym" != "-" ]]; then
+    NPROBES=$((NPROBES + 1))
+    awk -v s="$sym" '$3==s{f=1} END{exit !f}' "$SMAP" \
+      || MISS+="  $p: probe symbol '$sym' missing from System.map"$'\n'
+  fi
+done < <({ [[ -z "$TREE_SERIES" ]] || awk '!/^[[:space:]]*(#|$)/' "$TREE_SERIES"
            for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do "$PROJ/main/backports/load.sh" probes "$b"; done
            for a in ${ADDONS[@]+"${ADDONS[@]}"}; do "$PROJ/main/addons/load.sh" probes "$a"; done
            [[ -z "$ROOT" ]] || "$PROJ/main/etc/root/load.sh" probes "$ROOT"; })
 
 [[ -z "$MISS" ]] || die "built kernel is missing configured features or patch symbols:
 $MISS"
-ok "Feature gate: all composed_defconfig switches active and all $(awk '!/^[[:space:]]*(#|$)/ && $3!="-"' "$PROJ/main/etc/cpatch/series" | wc -l) patch probe symbols present in System.map"
+ok "Feature gate: all composed_defconfig switches active and all $NPROBES patch probe symbols present in System.map"
 
 hdr "Running 6-Layer KMI / ABI Gate Suite ($VARIANT)"
 set +e
