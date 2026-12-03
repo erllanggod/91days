@@ -2,7 +2,6 @@
 10-bore-7.0.1-gki-kabi.patch            CONFIG_SCHED_BORE            sched_init_bore
 20-ntsync-mainline.patch                CONFIG_NTSYNC                ntsync_misc
 30-reflex-0.4.0.patch                   CONFIG_CPU_FREQ_GOV_REFLEX   reflex_gov
-40-onyx-balance.patch                   CONFIG_ONYX_BALANCE          onyx_balance_init
 50-adios-3.3.0.patch                    CONFIG_MQ_IOSCHED_ADIOS      adios_init
 60-kcompressd-0.5-gki.patch             CONFIG_KCOMPRESSD            kcompressd
 70-le9uo-1.15b.patch                    -                            vm_workingset_protection_update_handler
