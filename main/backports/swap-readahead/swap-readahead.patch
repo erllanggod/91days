@@ -1,0 +1,21 @@
+diff --git a/mm/swap_state.c b/mm/swap_state.c
+index 0c458d5..72ec25c 100644
+--- a/mm/swap_state.c
++++ b/mm/swap_state.c
+@@ -683,8 +683,6 @@ struct page *swap_cluster_readahead(swp_entry_t entry, gfp_t gfp_mask,
+ 	}
+ 	blk_finish_plug(&plug);
+ 	swap_read_unplug(splug);
+-
+-	lru_add_drain();	/* Push any new pages onto the LRU now */
+ skip:
+ 	/* The page was likely read above, so no need for plugging here */
+ 	return read_swap_cache_async(entry, gfp_mask, vma, addr, NULL);
+@@ -851,7 +849,6 @@ static struct page *swap_vma_readahead(swp_entry_t fentry, gfp_t gfp_mask,
+ 		pte_unmap(pte);
+ 	blk_finish_plug(&plug);
+ 	swap_read_unplug(splug);
+-	lru_add_drain();
+ skip:
+ 	/* The page was likely read above, so no need for plugging here */
+ 	return read_swap_cache_async(fentry, gfp_mask, vma, vmf->address,

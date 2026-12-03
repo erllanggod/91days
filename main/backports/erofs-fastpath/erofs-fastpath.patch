@@ -1,0 +1,79 @@
+diff --git a/fs/erofs/erofs_fs.h b/fs/erofs/erofs_fs.h
+index a03ec70..8a6caa8 100644
+--- a/fs/erofs/erofs_fs.h
++++ b/fs/erofs/erofs_fs.h
+@@ -9,6 +9,7 @@
+ #ifndef __EROFS_FS_H
+ #define __EROFS_FS_H
+ 
++/* to allow for x86 boot sectors and other oddities. */
+ #define EROFS_SUPER_OFFSET      1024
+ 
+ #define EROFS_FEATURE_COMPAT_SB_CHKSUM          0x00000001
+@@ -54,7 +55,7 @@ struct erofs_deviceslot {
+ /* erofs on-disk super block (currently 128 bytes) */
+ struct erofs_super_block {
+ 	__le32 magic;           /* file system magic number */
+-	__le32 checksum;        /* crc32c(super_block) */
++	__le32 checksum;        /* crc32c to avoid unexpected on-disk overlap */
+ 	__le32 feature_compat;
+ 	__u8 blkszbits;         /* filesystem block size in bit shift */
+ 	__u8 sb_extslots;	/* superblock size = 128 + sb_extslots * 16 */
+diff --git a/fs/erofs/super.c b/fs/erofs/super.c
+index 901f803..4375607 100644
+--- a/fs/erofs/super.c
++++ b/fs/erofs/super.c
+@@ -50,29 +50,21 @@ void _erofs_info(struct super_block *sb, const char *func, const char *fmt, ...)
+ 
+ static int erofs_superblock_csum_verify(struct super_block *sb, void *sbdata)
+ {
+-	size_t len = 1 << EROFS_SB(sb)->blkszbits;
+-	struct erofs_super_block *dsb;
+-	u32 expected_crc, crc;
++	struct erofs_super_block *dsb = sbdata + EROFS_SUPER_OFFSET;
++	u32 len = 1 << EROFS_SB(sb)->blkszbits, crc;
+ 
+ 	if (len > EROFS_SUPER_OFFSET)
+ 		len -= EROFS_SUPER_OFFSET;
++	len -= offsetof(struct erofs_super_block, checksum) +
++			sizeof(dsb->checksum);
+ 
+-	dsb = kmemdup(sbdata + EROFS_SUPER_OFFSET, len, GFP_KERNEL);
+-	if (!dsb)
+-		return -ENOMEM;
+-
+-	expected_crc = le32_to_cpu(dsb->checksum);
+-	dsb->checksum = 0;
+-	/* to allow for x86 boot sectors and other oddities. */
+-	crc = crc32c(~0, dsb, len);
+-	kfree(dsb);
+-
+-	if (crc != expected_crc) {
+-		erofs_err(sb, "invalid checksum 0x%08x, 0x%08x expected",
+-			  crc, expected_crc);
+-		return -EBADMSG;
+-	}
+-	return 0;
++	/* skip .magic(pre-verified) and .checksum(0) fields */
++	crc = crc32c(0x5045B54A, (&dsb->checksum) + 1, len);
++	if (crc == le32_to_cpu(dsb->checksum))
++		return 0;
++	erofs_err(sb, "invalid checksum 0x%08x, 0x%08x expected",
++		  crc, le32_to_cpu(dsb->checksum));
++	return -EBADMSG;
+ }
+ 
+ static void erofs_inode_init_once(void *ptr)
+diff --git a/fs/erofs/zutil.c b/fs/erofs/zutil.c
+index eb0c895..a268909 100644
+--- a/fs/erofs/zutil.c
++++ b/fs/erofs/zutil.c
+@@ -380,7 +380,7 @@ void erofs_shrinker_unregister(struct super_block *sb)
+ static unsigned long erofs_shrink_count(struct shrinker *shrink,
+ 					struct shrink_control *sc)
+ {
+-	return atomic_long_read(&erofs_global_shrink_cnt);
++	return atomic_long_read(&erofs_global_shrink_cnt) ?: SHRINK_EMPTY;
+ }
+ 
+ static unsigned long erofs_shrink_scan(struct shrinker *shrink,

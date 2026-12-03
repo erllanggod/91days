@@ -43,6 +43,7 @@ for v in PROJ KERNEL_SRC KMI_REF_TREE KMI_REF_SYSTEM_TREE CLANG_DIR; do
 done
 
 TAG="$VARIANT"
+BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds)
 ADDONS=(baseband-guard boeffla rekernel sss tcpbrutal)
 [[ "$BYPASS" == 1 ]] && { ADDONS+=(bypasscharging); TAG="$TAG-bypasscharging"; }
 [[ "$DROIDSPACES" == 1 ]] && { ADDONS+=(droidspace); TAG="$TAG-droidspaces"; }
@@ -184,6 +185,11 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     die "gki_defconfig failed"
   }
 
+  for b in "${BACKPORTS[@]}"; do
+    step "Applying backport: $b"
+    "$PROJ/main/backports/load.sh" apply "$b" "$KERNEL_SRC" || die "backport $b failed to apply"
+  done
+
   for a in "${ADDONS[@]}"; do
     step "Applying addon: $a"
     "$PROJ/main/addons/load.sh" apply "$a" "$KERNEL_SRC" || die "addon $a failed to apply"
@@ -206,6 +212,12 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     "$PROJ/main/etc/lto/load.sh" required "$LTO" > "$KOUT/lto-$LTO.required"
     FRAGS+=("$KOUT/lto-$LTO.required")
   fi
+  for b in "${BACKPORTS[@]}"; do
+    "$PROJ/main/backports/load.sh" required "$b" > "$KOUT/backport-$b.required"
+    "$PROJ/main/backports/load.sh" optional "$b" > "$KOUT/backport-$b.optional"
+    [[ -s "$KOUT/backport-$b.required" ]] && FRAGS+=("$KOUT/backport-$b.required")
+    [[ -s "$KOUT/backport-$b.optional" ]] && SOFT_FRAGS+=("$KOUT/backport-$b.optional")
+  done
   for a in "${ADDONS[@]}"; do
     "$PROJ/main/addons/load.sh" required "$a" > "$KOUT/addon-$a.required"
     "$PROJ/main/addons/load.sh" optional "$a" > "$KOUT/addon-$a.optional"
@@ -306,6 +318,7 @@ while read -r p cfg sym; do
   [[ "$sym" == "-" ]] || awk -v s="$sym" '$3==s{f=1} END{exit !f}' "$SMAP" \
     || MISS+="  $p: probe symbol '$sym' missing from System.map"$'\n'
 done < <({ awk '!/^[[:space:]]*(#|$)/' "$PROJ/main/etc/cpatch/series"
+           for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do "$PROJ/main/backports/load.sh" probes "$b"; done
            for a in ${ADDONS[@]+"${ADDONS[@]}"}; do "$PROJ/main/addons/load.sh" probes "$a"; done
            [[ -z "$ROOT" ]] || "$PROJ/main/etc/root/load.sh" probes "$ROOT"; })
 

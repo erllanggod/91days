@@ -1,0 +1,16 @@
+diff --git a/fs/f2fs/dir.c b/fs/f2fs/dir.c
+index 1126de2..9eba48d 100644
+--- a/fs/f2fs/dir.c
++++ b/fs/f2fs/dir.c
+@@ -291,6 +291,11 @@ struct f2fs_dir_entry *f2fs_find_target_dentry(const struct f2fs_dentry_ptr *d,
+ 			continue;
+ 		}
+ 
++		if (unlikely(le16_to_cpu(de->name_len) > F2FS_NAME_LEN ||
++			     bit_pos + GET_DENTRY_SLOTS(le16_to_cpu(de->name_len)) >
++			     d->max))
++			return ERR_PTR(-EFSCORRUPTED);
++
+ 		if (!use_hash || de->hash_code == fname->hash) {
+ 			res = f2fs_match_name(d->inode, fname,
+ 					      d->filename[bit_pos],
