@@ -50,10 +50,6 @@ on:
           - none
           - thin
         default: none
-      telegram:
-        description: Post release zip to Telegram
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -204,15 +200,7 @@ jobs:
       - name: Package AnyKernel3 zip
         run: release/package.sh "$BUILD_TAG"
 
-      - name: Upload AnyKernel3 zip artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: clo-${{ env.BUILD_TAG }}-${{ github.run_number }}
-          path: dist/*.zip
-          if-no-files-found: error
-
       - name: Post to Telegram
-        if: inputs.telegram
         env:
           TELEGRAM_TOKEN: ${{ secrets.GRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
