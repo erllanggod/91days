@@ -1,0 +1,22 @@
+# Paths Qualcomm forked in CLO (clo/la/kernel/qcom.git). After merging ACK LTS
+# these are reset to the CLO base exactly (conflicted AND auto-merged files,
+# plus anything ACK added under them) so no half CAF / half mainline code is left.
+# One git pathspec per line; wildcards allowed.
+Documentation/devicetree/bindings
+Documentation/devicetree/bindings~HEAD
+drivers/bus/mhi
+drivers/clk/qcom
+drivers/cpufreq/qcom-cpufreq-hw.c
+drivers/dma/qcom
+drivers/firmware/qcom_scm*
+drivers/hwspinlock/qcom_hwspinlock.c
+drivers/hwtracing/coresight
+drivers/interconnect/qcom
+drivers/mailbox/qcom-ipcc.c
+drivers/remoteproc/qcom*
+drivers/rpmsg/qcom*
+drivers/slimbus
+drivers/soc/qcom
+drivers/thermal/qcom
+drivers/ufs/host/ufs-qcom*
+net/qrtr

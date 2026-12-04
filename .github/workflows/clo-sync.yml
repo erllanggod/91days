@@ -117,28 +117,17 @@ jobs:
             echo "merged_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             git diff --shortstat "$base" HEAD
           else
-            res="$GITHUB_WORKSPACE/b/main/etc/resolve/clo"
-            left=0
-            for f in $(git diff --name-only --diff-filter=U); do
-              r="$res/${f//\//__}.py"
-              if [ -f "$r" ] && python3 "$r" "$f"; then
-                git add "$f"
-                echo "resolved via clo/${f//\//__}.py: $f"
-              else
-                left=1
-              fi
-            done
-            if [ "$left" = 0 ]; then
-              git commit -q -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})"
+            if bash "$GITHUB_WORKSPACE/b/main/etc/resolve/clo/resolve.sh" "$base"; then
+              git commit -q --no-edit -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})"
               echo "merge: resolved"
               echo "result=clean" >> "$GITHUB_OUTPUT"
               echo "branch=lts-6.6.${sub}" >> "$GITHUB_OUTPUT"
               echo "merged_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               git diff --shortstat "$base" HEAD
+              for p in $(grep -v -e '^#' -e '^[[:space:]]*$' "$GITHUB_WORKSPACE/b/main/etc/resolve/clo/keep-clo.list"); do
+                git diff --quiet "$base" HEAD -- "$p" || { echo "::error::$p differs from CLO base"; exit 1; }
+              done
             else
-              echo "::warning::merge has conflicts:"
-              git diff --name-only --diff-filter=U
-              git diff --diff-filter=U -U15
               echo "result=conflict" >> "$GITHUB_OUTPUT"
             fi
           fi
