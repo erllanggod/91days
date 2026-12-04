@@ -60,7 +60,7 @@ env:
   CBL_VERSION: latest
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz
   MAGISK_URL: https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk
-  KERNEL_REF: ddc0554e2044abf7318c2546f0ab8f7f40105f36
+  KERNEL_REF: 7497e270285e112cf254f0b6a98463de48fc26f3
 
 jobs:
   plan:
