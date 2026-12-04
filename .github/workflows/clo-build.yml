@@ -64,7 +64,7 @@ on:
         default: none
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 env:
@@ -193,10 +193,8 @@ jobs:
           restore-keys: |
             ccache-clo-${{ inputs.clang }}-${{ matrix.lto }}-
 
-      - name: Resolve pinned root and SUSFS commits
+      - name: Scout newest root and SUSFS commits
         if: matrix.root != 'none'
-        env:
-          SCOUT: off
         run: .github/runner/scout.sh ${{ matrix.root }}
 
       - name: Build + KMI gates
@@ -204,6 +202,12 @@ jobs:
         env:
           KOUT: ${{ github.workspace }}/.build/out
         run: ./build.sh vanilla $BUILD_FLAGS
+
+      - name: Record scout result
+        if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/runner/checkpoint.sh ${{ steps.build.outcome }}
 
       - name: Trim ccache
         if: always()
