@@ -1,0 +1,5 @@
+PATCH="hid-ds4-clones.patch"
+
+REQUIRED=(HID_PLAYSTATION)
+
+PROBES=("HID_PLAYSTATION -")
