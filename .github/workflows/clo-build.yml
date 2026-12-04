@@ -24,9 +24,21 @@ on:
         type: boolean
         default: false
       vanilla:
-        description: Vanilla (Pure CLO)
+        description: Vanilla (CLO LTS)
         type: boolean
         default: true
+      bypasscharging:
+        description: Bypass Charging
+        type: boolean
+        default: false
+      droidspaces:
+        description: Droidspaces
+        type: boolean
+        default: false
+      nomount:
+        description: NoMount
+        type: boolean
+        default: false
       clang:
         description: CFrontend
         type: choice
@@ -151,6 +163,15 @@ jobs:
       - name: Resolve build tag
         run: |
           flags="--tree clo"; tag="vanilla"
+          if [ "${{ inputs.bypasscharging }}" = "true" ]; then
+            flags="$flags --bypasscharging"; tag="$tag-bypasscharging"
+          fi
+          if [ "${{ inputs.droidspaces }}" = "true" ]; then
+            flags="$flags --droidspaces"; tag="$tag-droidspaces"
+          fi
+          if [ "${{ inputs.nomount }}" = "true" ]; then
+            flags="$flags --nomount"; tag="$tag-nomount"
+          fi
           if [ "${{ inputs.hz }}" != "balance" ]; then
             flags="$flags --hz ${{ inputs.hz }}"; tag="$tag-${{ inputs.hz }}"
           fi

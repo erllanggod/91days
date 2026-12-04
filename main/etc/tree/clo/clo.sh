@@ -9,9 +9,14 @@ TREE_DEFCONFIG="$DIR/clo_defconfig"
 TREE_SERIES=""
 
 TREE_PATCHES=(gki-protect-no-module-exports.patch)
-TREE_BACKPORTS=()
-TREE_ADDONS=()
+TREE_BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds)
+TREE_ADDONS=(baseband-guard boeffla rekernel tcpbrutal)
 
 TREE_BULLETS=(
   "Base: CLO + ACK LTS ($TREE_BRANCH + 6.6.163)"
+  "Baseband Guard"
+  "Boeffla Wakelock Blocker"
+  "Native Qualcomm WALT"
+  "Re:Kernel"
+  "TCP: BBR, Brutal"
 )

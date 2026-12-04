@@ -2,9 +2,10 @@ diff --git a/net/ipv4/Kconfig b/net/ipv4/Kconfig
 index 50dc997..8904ce6 100644
 --- a/net/ipv4/Kconfig
 +++ b/net/ipv4/Kconfig
-@@ -681,6 +681,17 @@ config TCP_CONG_BBR
- 	  provide a delay signal. It requires pacing, using either TCP internal
- 	  pacing or the fq ("Fair Queue") pacing packet scheduler.
+@@ -500,6 +500,17 @@ config TCP_CONG_CUBIC
+ 	  This is version 2.0 of BIC-TCP which uses a cubic growth function
+ 	  among other techniques.
+ 	  See http://www.csc.ncsu.edu/faculty/rhee/export/bitcp/cubic-paper.pdf
  
 +config TCP_CONG_BRUTAL
 +	tristate "Brutal TCP"
@@ -17,9 +18,9 @@ index 50dc997..8904ce6 100644
 +	  the TCP_CONGESTION sockopt mechanism. Intended for use with proxy
 +	  software that supports it (e.g. sing-box, Hysteria clients).
 +
- choice
- 	prompt "Default TCP congestion control"
- 	default DEFAULT_CUBIC
+ config TCP_CONG_WESTWOOD
+ 	tristate "TCP Westwood+"
+ 	default m
 diff --git a/net/ipv4/Makefile b/net/ipv4/Makefile
 index cd76079..0c90740 100644
 --- a/net/ipv4/Makefile
