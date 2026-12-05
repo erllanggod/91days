@@ -16,7 +16,10 @@ while i < len(lines):
     except (ValueError, StopIteration):
         sys.exit(1)
     ours, theirs = lines[i + 1:m], lines[m + 1:e]
-    if any(l.startswith(("<<<<<<< ", "=======", ">>>>>>> ")) for l in ours + theirs):
+    if any(
+        l.startswith(("<<<<<<< ", "||||||| ", ">>>>>>> ")) or l in ("=======", "|||||||")
+        for l in ours + theirs
+    ):
         sys.exit(1)
     out += ours + [l for l in theirs if l not in ours]
     i, n = e + 1, n + 1

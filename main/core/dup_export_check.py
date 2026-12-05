@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Gate Layer 5: no stock module may export a symbol the built vmlinux exports.
-
-kernel/module/main.c verify_exported_symbols(): a module that exports a name
-already exported by vmlinux (or an earlier module) is refused with -ENOEXEC
-("exports duplicate symbol ... (owned by kernel)"). Layers 1-4 never see this:
-they compare imports and CRCs.
-
-Usage: dup_export_check.py <vmlinux.symvers> <kmi_ref_dir>...
-Exit: 0 pass, 1 duplicate, 2 input error / vacuous.
-"""
 import argparse
 import os
 import sys
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description="Gate Layer 5: Duplicate export verifier")
     ap.add_argument("symvers")
     ap.add_argument("kmi_ref", nargs="+")
     a = ap.parse_args()
 
     try:
-        ours = {ln.split("\t")[1] for ln in open(a.symvers) if ln.count("\t") >= 2}
+        ours = set()
+        with open(a.symvers, "r", encoding="utf-8", errors="replace") as f:
+            for ln in f:
+                s = ln.strip()
+                if not s:
+                    continue
+                parts = s.split("\t")
+                if len(parts) < 4:
+                    parts = s.split()
+                if len(parts) >= 4 and parts[2] == "vmlinux":
+                    ours.add(parts[1])
     except OSError as e:
         sys.stderr.write(f"FAIL [dup_export_check]: {e}\n")
         return 2
@@ -30,10 +30,11 @@ def main():
         if not os.path.isfile(p):
             sys.stderr.write(f"FAIL [dup_export_check]: missing {p}\n")
             return 2
-        for ln in open(p):
-            f = ln.rstrip("\n").split("\t")
-            if len(f) >= 3:
-                mods.setdefault(f[1], set()).add(f[2])
+        with open(p, "r", encoding="utf-8") as f:
+            for ln in f:
+                cols = ln.rstrip("\n").split("\t")
+                if len(cols) >= 3:
+                    mods.setdefault(cols[1], set()).add(cols[2])
     if not ours or not mods:
         sys.stderr.write(
             f"FAIL [dup_export_check]: vacuous (vmlinux exports {len(ours)}, module exports {len(mods)})\n"

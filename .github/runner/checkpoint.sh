@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Records the outcome of a scout candidate in main/config/checkpoint.json (pushed to main):
-#   success -> the candidate becomes the new good pin
-#   failure -> the candidate is added to the bad list and never tried again
 set -euo pipefail
 
 OUTCOME="${1:?usage: checkpoint.sh success|failure}"
@@ -12,8 +9,8 @@ KEY="${SCOUT_KEY:-}"; REF="${SCOUT_REF:-}"
 
 REL="main/config/checkpoint.json"
 case "$OUTCOME" in
-  success) FILTER='.[$k].good = $s | .[$k].bad -= [$s]'; MSG="checkpoint: ${KEY} -> ${REF:0:8} verified (run ${GITHUB_RUN_ID:-local})" ;;
-  failure) FILTER='.[$k].bad |= ((. + [$s]) | unique)';  MSG="checkpoint: ${KEY} ${REF:0:8} marked bad (run ${GITHUB_RUN_ID:-local})" ;;
+  success) FILTER='.[$k].good = $s | .[$k].bad = ((.[$k].bad // []) - [$s])'; MSG="checkpoint: ${KEY} -> ${REF:0:8} verified (run ${GITHUB_RUN_ID:-local})" ;;
+  failure) FILTER='.[$k].bad = (((.[$k].bad // []) + [$s]) | unique)';        MSG="checkpoint: ${KEY} ${REF:0:8} marked bad (run ${GITHUB_RUN_ID:-local})" ;;
   *) echo "checkpoint: unknown outcome '$OUTCOME'" >&2; exit 2 ;;
 esac
 

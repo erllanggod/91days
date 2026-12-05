@@ -71,7 +71,11 @@ jobs:
             echo "ACK is still at the kernel's sublevel ($cur) and has nothing newer. Nothing to do."
             echo "result=none" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          git checkout -q -b sync "$(git commit-tree "origin/main^{tree}" -p origin/main -p "$anchor" -m "Link ACK ${anchor:0:12} as merge base (tree unchanged)")"
+          if git merge-base --is-ancestor "$anchor" origin/main; then
+            git checkout -q -b sync origin/main
+          else
+            git checkout -q -b sync "$(git commit-tree "origin/main^{tree}" -p origin/main -p "$anchor" -m "Link ACK ${anchor:0:12} as merge base (tree unchanged)")"
+          fi
           if git merge --no-edit -m "Merge ACK ${{ inputs.ack_branch }} (6.6.${sub})" ack/lts; then
             echo "merge: clean"
             echo "result=clean" >> "$GITHUB_OUTPUT"
@@ -111,8 +115,9 @@ jobs:
           set -eo pipefail
           cd k
           case "$BRANCH" in lts-6.6.*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1;; esac
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+          url="https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git"
+          if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
             echo "::error::branch $BRANCH already exists in the kernel repo; not overwriting it"; exit 1
           fi
-          git push "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          git push "$url" "HEAD:refs/heads/${BRANCH}"
           echo "pushed ${BRANCH} ($(git rev-parse --short HEAD))"

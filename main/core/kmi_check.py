@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""
-kmi_check.py — Gate Layer 1: KMI ABI / Modversions CRC & Provenance Verifier.
-
-Compares a kernel build's vmlinux.symvers against a harvested KMI reference
-directory (<kmi_ref>/{required.tsv,exports.tsv,summary.txt}).
-
-Checks enforced:
-  1. Non-empty reference baseline (vacuous-pass guard: ko_count >= 1,
-     required symbols >= 1, checked vmlinux symbols >= min_checked).
-  2. Reference provenance (if --expect-vermagic is given, summary.txt must
-     contain that vermagic string).
-  3. Exact module_layout CRC match against --expect-module-layout (if given)
-     and against the reference's required.tsv.
-  4. Every symbol in required.tsv that is NOT exported by a sibling .ko in
-     exports.tsv (or --extra-exports) must be present in vmlinux.symvers with
-     the exact same 32-bit CRC.
-  5. Every symbol resolved via exports.tsv or --extra-exports must have the
-     exact same 32-bit CRC between exporter and importer.
-"""
 import argparse
 import os
 import sys

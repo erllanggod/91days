@@ -1,7 +1,3 @@
-# Paths Qualcomm forked in CLO (clo/la/kernel/qcom.git). After merging ACK LTS
-# these are reset to the CLO base exactly (conflicted AND auto-merged files,
-# plus anything ACK added under them) so no half CAF / half mainline code is left.
-# One git pathspec per line; wildcards allowed.
 Documentation/devicetree/bindings
 Documentation/devicetree/bindings~HEAD
 drivers/bus/mhi

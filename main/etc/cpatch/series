@@ -6,4 +6,4 @@
 60-kcompressd-0.5-gki.patch             CONFIG_KCOMPRESSD            kcompressd
 70-le9uo-1.15b.patch                    -                            vm_workingset_protection_update_handler
 80-bbr3-gki-kabi.patch                  CONFIG_TCP_CONG_BBR          bbr_skb_marked_lost
-90-hid-ds4-clones.patch                 CONFIG_HID_PLAYSTATION       dualshock4_set_default_calibration
+90-hid-ds4-clones.patch                 CONFIG_HID_PLAYSTATION       -

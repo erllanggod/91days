@@ -1,5 +1,3 @@
-# Conflicted files where CLO carries no changes of its own (or the file is not
-# used by the build): take the ACK LTS side as-is.
 Documentation/arch/arm64/silicon-errata.rst
 android/abi_gki_aarch64.stg
 drivers/hid/hid-core.c

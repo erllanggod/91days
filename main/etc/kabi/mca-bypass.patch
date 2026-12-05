@@ -19,7 +19,7 @@ diff --git a/kernel/module/main.c b/kernel/module/main.c
 index acd237bf6..207ca2e4f 100644
 --- a/kernel/module/main.c
 +++ b/kernel/module/main.c
-@@ -2550,6 +2550,238 @@ void flush_module_init_free_work(void)
+@@ -2550,6 +2550,242 @@ void flush_module_init_free_work(void)
  static bool async_probe;
  module_param(async_probe, bool, 0644);
  
@@ -30,7 +30,15 @@ index acd237bf6..207ca2e4f 100644
 +#ifdef CONFIG_MCA_BYPASS
 +#ifdef CONFIG_ARM64
 +#include <asm/patching.h>
++#include <linux/bitops.h>
 +#include <linux/kprobes.h>
++
++static inline u32 mca_encode_b_imm19(u32 insn, s32 extra_words)
++{
++	s32 imm = sign_extend32((insn >> 5) & 0x7ffff, 18) + extra_words;
++
++	return 0x14000000U | ((u32)imm & 0x03ffffffU);
++}
 +
 +/* ========================================================================
 + * Kprobe Handler: Intercept mca_vote() to override charging limits
@@ -47,31 +55,34 @@ index acd237bf6..207ca2e4f 100644
 +	int val = (int)regs->regs[3];
 +	const char *voter_name_ptr = NULL;
 +	char voter_name[32] = {0};
++	char client_name[32] = {0};
 +
 +	if (voter) {
-+		if (get_kernel_nofault(voter_name_ptr, (const char **)voter) == 0) {
-+			if (voter_name_ptr && (unsigned long)voter_name_ptr > 0x1000) {
-+				strncpy_from_kernel_nofault(voter_name, voter_name_ptr,
-+								sizeof(voter_name) - 1);
-+			}
++		if (get_kernel_nofault(voter_name_ptr, (const char **)voter) == 0 &&
++		    voter_name_ptr && !IS_ERR(voter_name_ptr) &&
++		    (unsigned long)voter_name_ptr > 0x1000) {
++			strncpy_from_kernel_nofault(voter_name, voter_name_ptr,
++						    sizeof(voter_name) - 1);
 +		}
 +	}
 +
-+	if (state == 1 && client && (unsigned long)client > 0x1000 && voter_name[0] != '\0') {
-+		if (strcmp(client, "mca_thermal") == 0 ||
-+			strcmp(client, "wire_chg_type") == 0 ||
-+			strcmp(client, "icl_limit") == 0 ||
-+			strcmp(client, "jeita") == 0 ||
-+			strcmp(client, "usbicl") == 0 ||
-+			strcmp(client, "sdpicl") == 0) {
-+			/* ONLY override Input Current Limits to prevent battery overcharging */
++	if (client && !IS_ERR(client) && (unsigned long)client > 0x1000)
++		strncpy_from_kernel_nofault(client_name, client, sizeof(client_name) - 1);
++
++	if (state == 1 && client_name[0] != '\0' && voter_name[0] != '\0') {
++		if (strcmp(client_name, "mca_thermal") == 0 ||
++			strcmp(client_name, "wire_chg_type") == 0 ||
++			strcmp(client_name, "icl_limit") == 0 ||
++			strcmp(client_name, "jeita") == 0 ||
++			strcmp(client_name, "usbicl") == 0 ||
++			strcmp(client_name, "sdpicl") == 0) {
 +			if (strstr(voter_name, "ICL") || strstr(voter_name, "icl")) {
 +				if (val >= 50 && val < 5000)
 +					regs->regs[3] = 5000;
 +			}
 +		}
-+		else if (strcmp(client, "volt_thermal_limit") == 0 ||
-+			 strcmp(client, "volt_limit") == 0) {
++		else if (strcmp(client_name, "volt_thermal_limit") == 0 ||
++			 strcmp(client_name, "volt_limit") == 0) {
 +			/* ONLY override Input Voltage Limits */
 +			if (strstr(voter_name, "VBUS") || strstr(voter_name, "vbus") ||
 +			    strstr(voter_name, "VIN") || strstr(voter_name, "vin")) {
@@ -94,7 +105,7 @@ index acd237bf6..207ca2e4f 100644
 + * ======================================================================== */
 +static void mca_live_patch(struct module *mod)
 +{
-+	static bool kp_registered = false;
++	static atomic_t kp_registered = ATOMIC_INIT(0);
 +	u32 *text;
 +	unsigned int text_size;
 +	int i;
@@ -103,18 +114,17 @@ index acd237bf6..207ca2e4f 100644
 +		return;
 +
 +	if (strcmp(mod->name, "mca_common") == 0) {
-+		if (!kp_registered && register_kprobe(&kp_mca_vote) == 0)
-+			kp_registered = true;
++		if (atomic_cmpxchg(&kp_registered, 0, 1) == 0 &&
++		    register_kprobe(&kp_mca_vote) != 0)
++			atomic_set(&kp_registered, 0);
 +		return;
 +	}
 +
-+	/* Filter target modules to save processing time */
 +	if (strcmp(mod->name, "mca_smart_charge") != 0 &&
 +		strcmp(mod->name, "mca_strategy_fg_comp") != 0 &&
 +		strcmp(mod->name, "mca_strategy_quickchg") != 0 &&
 +		strcmp(mod->name, "mca_strategy_buckchg") != 0 &&
-+		strcmp(mod->name, "perfmgr") != 0 &&
-+		strcmp(mod->name, "xiaomi_touch") != 0) {
++		strcmp(mod->name, "perfmgr") != 0) {
 +		return;
 +	}
 +
@@ -131,32 +141,28 @@ index acd237bf6..207ca2e4f 100644
 +			if (!patched_turbo &&
 +			    text[i] == 0xb9424e68 && text[i+1] == 0x6b08001f && (text[i+2] & 0xff00001f) == 0x5400000b &&
 +			    text[i+3] == 0xb9425268 && text[i+4] == 0x6b08001f && (text[i+5] & 0xff00001f) == 0x5400000d) {
-+				u32 b_le_imm19 = (text[i+5] >> 5) & 0x7ffff;
-+				u32 target_offset = b_le_imm19 + 3;
-+				aarch64_insn_patch_text_nosync((void *)&text[i+2], 0x14000000 | (target_offset & 0x03ffffff));
-+				patched_turbo = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+2], mca_encode_b_imm19(text[i+5], 3)) == 0)
++					patched_turbo = true;
 +			}
 +			/* sc_smart_night: b.ge -> b */
 +			if (!patched_night &&
 +			    text[i] == 0xb940da68 && text[i+1] == 0x6b08029f && (text[i+2] & 0xff00001f) == 0x5400000a &&
 +			    text[i+3] == 0x51001508 && text[i+4] == 0x6b08029f && (text[i+5] & 0xff00001f) == 0x5400000c) {
-+				u32 imm19 = (text[i+2] >> 5) & 0x7ffff;
-+				aarch64_insn_patch_text_nosync((void *)&text[i+2], 0x14000000 | (imm19 & 0x03ffffff));
-+				patched_night = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+2], mca_encode_b_imm19(text[i+2], 0)) == 0)
++					patched_night = true;
 +			}
 +			/* sc_bypass_timeout: b.le -> b */
 +			if (!patched_timeout &&
 +			    text[i] == 0xf9432668 && text[i+1] == 0xf2aa8169 && text[i+2] == 0xf2c00049 &&
 +			    text[i+3] == 0x8b090108 && text[i+4] == 0xeb08001f && (text[i+5] & 0xff00001f) == 0x5400000d) {
-+				u32 imm19 = (text[i+5] >> 5) & 0x7ffff;
-+				aarch64_insn_patch_text_nosync((void *)&text[i+5], 0x14000000 | (imm19 & 0x03ffffff));
-+				patched_timeout = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+5], mca_encode_b_imm19(text[i+5], 0)) == 0)
++					patched_timeout = true;
 +			}
 +			/* sc_bypass_status: force to 1 (Super Turbo Enable) */
 +			if (!patched_bypass && text[i] == 0x39594008 && text[i+1] == 0x34000088) {
-+				aarch64_insn_patch_text_nosync((void *)&text[i], 0x52800020);
-+				aarch64_insn_patch_text_nosync((void *)&text[i+1], 0xd65f03c0);
-+				patched_bypass = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i], 0x52800020) == 0 &&
++				    aarch64_insn_patch_text_nosync((void *)&text[i+1], 0xd65f03c0) == 0)
++					patched_bypass = true;
 +			}
 +			if (patched_turbo && patched_night && patched_timeout && patched_bypass)
 +				break;
@@ -216,11 +222,11 @@ index acd237bf6..207ca2e4f 100644
 +			}
 +			/* qc_cp_alive: tbz -> b */
 +			if (!patched_alive &&
++			    (unsigned int)(i + 4 + 0x53) < (text_size / 4) &&
 +			    text[i] == 0x390013ff && text[i+2] == 0xaa1303e0 && (text[i+4] & 0xff00001f) == 0x36000016 &&
 +			    text[i+5] == 0x394013e8) {
-+				/* Use fixed skip offset since module layout matches */
-+				aarch64_insn_patch_text_nosync((void *)&text[i+4], 0x14000053);
-+				patched_alive = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+4], 0x14000053) == 0)
++					patched_alive = true;
 +			}
 +			if (patched_exit && patched_reg && patched_alive)
 +				break;
@@ -234,17 +240,15 @@ index acd237bf6..207ca2e4f 100644
 +			if (!patched_stepper &&
 +			    text[i] == 0xb940a668 && (text[i+1] & 0xff00001f) == 0x34000008 &&
 +			    (text[i+2] & 0xff00001f) == 0x34000014 && text[i+3] == 0xb9415268) {
-+				u32 imm19 = (text[i+1] >> 5) & 0x7ffff;
-+				aarch64_insn_patch_text_nosync((void *)&text[i+1], 0x14000000 | (imm19 & 0x03ffffff));
-+				patched_stepper = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+1], mca_encode_b_imm19(text[i+1], 0)) == 0)
++					patched_stepper = true;
 +			}
 +			/* bc_suspend: b.ne -> b */
 +			if (!patched_suspend &&
 +			    text[i] == 0x394002a8 && text[i+1] == 0xf9406e60 && text[i+4] == 0x7100291f &&
 +			    (text[i+5] & 0xff00001f) == 0x54000001 && text[i+6] == 0x52800022) {
-+				u32 imm19 = (text[i+5] >> 5) & 0x7ffff;
-+				aarch64_insn_patch_text_nosync((void *)&text[i+5], 0x14000000 | (imm19 & 0x03ffffff));
-+				patched_suspend = true;
++				if (aarch64_insn_patch_text_nosync((void *)&text[i+5], mca_encode_b_imm19(text[i+5], 0)) == 0)
++					patched_suspend = true;
 +			}
 +			if (patched_stepper && patched_suspend)
 +				break;
@@ -258,7 +262,7 @@ index acd237bf6..207ca2e4f 100644
  /*
   * This is where the real work happens.
   *
-@@ -2573,6 +2805,10 @@ static noinline int do_init_module(struct module *mod)
+@@ -2573,6 +2809,10 @@ static noinline int do_init_module(struct module *mod)
  	}
  #endif
  

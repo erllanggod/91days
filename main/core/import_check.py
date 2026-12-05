@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""
-import_check.py — Gate Layer 3: Full Module Import Accounting & Trim Whitelist Gate.
-
-Why this exists:
-  1. Every symbol imported by every stock .ko in <kmi_ref>/per-module.tsv must
-     be accounted for:
-       from_vmlinux + from_sibling + unresolved == total_imports
-     and unresolved MUST be 0.
-  2. When CONFIG_TRIM_UNUSED_KSYMS=y and CONFIG_MODULE_SIG_PROTECT=y,
-     vmlinux only exports symbols listed in `abi_symbollist.raw`, AND
-     `gki_module_unprotected.h` (`gki_unprotected_symbols`) only allows
-     unsigned modules (including stock system_dlkm modules under a custom
-     boot.img) to import vmlinux symbols in `abi_symbollist.raw`.
-     If `--raw-symbollist` is provided, every symbol resolved from vmlinux
-     must also be present in that whitelist.
-"""
 import argparse
 import os
 import sys
@@ -85,6 +69,9 @@ def main():
         if not os.path.isfile(p):
             sys.stderr.write(f"FAIL [import_check]: missing {p}\n")
             return 2
+    if args.raw_symbollist and not os.path.isfile(args.raw_symbollist):
+        sys.stderr.write(f"FAIL [import_check]: missing {args.raw_symbollist}\n")
+        return 2
 
     vmlinux = load_vmlinux_symvers(args.vmlinux_symvers)
     if not vmlinux:

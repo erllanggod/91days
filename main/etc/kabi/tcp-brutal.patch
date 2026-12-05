@@ -2,7 +2,7 @@ diff --git a/net/ipv4/Kconfig b/net/ipv4/Kconfig
 index 50dc997..8904ce6 100644
 --- a/net/ipv4/Kconfig
 +++ b/net/ipv4/Kconfig
-@@ -500,6 +500,17 @@ config TCP_CONG_CUBIC
+@@ -500,7 +500,18 @@ config TCP_CONG_CUBIC
  	  This is version 2.0 of BIC-TCP which uses a cubic growth function
  	  among other techniques.
  	  See http://www.csc.ncsu.edu/faculty/rhee/export/bitcp/cubic-paper.pdf
@@ -38,7 +38,7 @@ new file mode 100644
 index 0000000..0705385
 --- /dev/null
 +++ b/net/ipv4/tcp_brutal.c
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,343 @@
 +#include <linux/module.h>
 +#include <linux/version.h>
 +#include <net/tcp.h>
@@ -56,6 +56,7 @@ index 0000000..0705385
 +#define INIT_CWND_GAIN 20
 +
 +#define MIN_PACING_RATE 62500 // 500 Kbps
++#define MAX_PACING_RATE (10ULL * 1000 * 1000 * 1000) // 10 GB/s
 +#define MIN_CWND_GAIN 5
 +#define MAX_CWND_GAIN 80
 +#define MIN_CWND 4
@@ -115,10 +116,18 @@ index 0000000..0705385
 +    u32 cwnd_gain; // CWND gain in tenths (10=1.0)
 +} __packed;
 +
-+static struct proto tcp_prot_override __ro_after_init;
++#ifndef MODULE
++#define BRUTAL_RO_AFTER_INIT __ro_after_init
++#else
++#define BRUTAL_RO_AFTER_INIT
++#endif
++
++static struct proto tcp_prot_override BRUTAL_RO_AFTER_INIT;
 +#ifdef _TRANSP_V6_H
-+static struct proto tcpv6_prot_override __ro_after_init;
++static struct proto tcpv6_prot_override BRUTAL_RO_AFTER_INIT;
 +#endif // _TRANSP_V6_H
++
++static struct tcp_congestion_ops tcp_brutal_ops;
 +
 +#ifdef _LINUX_SOCKPTR_H
 +static int brutal_set_params(struct sock *sk, sockptr_t optval, unsigned int optlen)
@@ -140,14 +149,19 @@ index 0000000..0705385
 +        return -EFAULT;
 +#endif
 +
-+    // Sanity checks
-+    if (params.rate < MIN_PACING_RATE)
++    if (params.rate < MIN_PACING_RATE || params.rate > MAX_PACING_RATE)
 +        return -EINVAL;
 +    if (params.cwnd_gain < MIN_CWND_GAIN || params.cwnd_gain > MAX_CWND_GAIN)
 +        return -EINVAL;
 +
++    lock_sock(sk);
++    if (inet_csk(sk)->icsk_ca_ops != &tcp_brutal_ops) {
++        release_sock(sk);
++        return -ENOPROTOOPT;
++    }
 +    brutal->rate = params.rate;
 +    brutal->cwnd_gain = params.cwnd_gain;
++    release_sock(sk);
 +
 +    return 0;
 +}
@@ -189,8 +203,10 @@ index 0000000..0705385
 +    else if (sk->sk_family == AF_INET6)
 +        sk->sk_prot = &tcpv6_prot_override;
 +#endif // _TRANSP_V6_H
-+    else
-+        BUG(); // WTF?
++    else {
++        WARN_ON_ONCE(1);
++        return;
++    }
 +
 +    tp->snd_ssthresh = TCP_INFINITE_SSTHRESH;
 +
@@ -205,6 +221,16 @@ index 0000000..0705385
 +    // or rate control will be broken.
 +    // See https://github.com/torvalds/linux/commit/218af599fa635b107cfe10acf3249c4dfe5e4123 for details.
 +    cmpxchg(&sk->sk_pacing_status, SK_PACING_NONE, SK_PACING_NEEDED);
++#endif
++}
++
++static void brutal_release(struct sock *sk)
++{
++    if (sk->sk_prot == &tcp_prot_override)
++        sk->sk_prot = &tcp_prot;
++#ifdef _TRANSP_V6_H
++    else if (sk->sk_prot == &tcpv6_prot_override)
++        sk->sk_prot = &tcpv6_prot;
 +#endif
 +}
 +
@@ -227,14 +253,17 @@ index 0000000..0705385
 +    struct brutal *brutal = inet_csk_ca(sk);
 +
 +    u64 sec = tcp_sock_get_sec(tp);
-+    u64 min_sec = sec - PKT_INFO_SLOTS;
++    u64 min_sec = sec > PKT_INFO_SLOTS ? sec - PKT_INFO_SLOTS : 0;
 +    u32 acked = 0, losses = 0;
-+    u32 ack_rate; // Scaled by 100 (100=1.00) as kernel doesn't support float
++    u32 ack_rate;
 +    u64 rate = brutal->rate;
++    u64 cwnd64;
 +    u32 cwnd;
 +
 +    u32 mss = tp->mss_cache;
 +    u32 rtt_ms = (tp->srtt_us >> 3) / USEC_PER_MSEC;
++    if (unlikely(!mss))
++        return;
 +    if (!rtt_ms)
 +        rtt_ms = 1;
 +
@@ -258,15 +287,12 @@ index 0000000..0705385
 +    rate *= 100;
 +    rate = div_u64(rate, ack_rate);
 +
-+    // The order here is chosen carefully to avoid overflow as much as possible
-+    cwnd = div_u64(rate, MSEC_PER_SEC);
-+    cwnd *= rtt_ms;
-+    cwnd /= mss;
-+    cwnd *= brutal->cwnd_gain;
-+    cwnd /= 10;
-+    cwnd = max_t(u32, cwnd, MIN_CWND);
++    cwnd64 = div_u64(rate, MSEC_PER_SEC);
++    cwnd64 = div_u64(cwnd64 * rtt_ms, mss);
++    cwnd64 = div_u64(cwnd64 * brutal->cwnd_gain, 10);
++    cwnd = min_t(u64, max_t(u64, cwnd64, MIN_CWND), tp->snd_cwnd_clamp);
 +
-+    brutal_tcp_snd_cwnd_set(tp, min(cwnd, tp->snd_cwnd_clamp));
++    brutal_tcp_snd_cwnd_set(tp, cwnd);
 +
 +    WRITE_ONCE(sk->sk_pacing_rate, min_t(u64, rate, READ_ONCE(sk->sk_max_pacing_rate)));
 +}
@@ -322,6 +348,7 @@ index 0000000..0705385
 +    .name = "brutal",
 +    .owner = THIS_MODULE,
 +    .init = brutal_init,
++    .release = brutal_release,
 +    .cong_control = brutal_main,
 +    .undo_cwnd = brutal_undo_cwnd,
 +    .ssthresh = brutal_ssthresh,

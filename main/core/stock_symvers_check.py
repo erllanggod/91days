@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-stock_symvers_check.py — Gate Layer 4: Direct Stock vmlinux Symvers Parity Gate.
-
-Compares our built `vmlinux.symvers` directly against `.build/stock/stock.symvers`
-(extracted from the stock boot.img's uncompressed kernel `__ksymtab`/`__kcrctab`).
-
-Checks enforced:
-  1. Every symbol in stock.symvers that is required by any device module (or, if
-     --strict-all-stock is passed, every single symbol in stock.symvers) must be
-     exported by our built vmlinux.symvers with the exact same 32-bit CRC.
-  2. Reports full parity statistics across all 9,090 stock GKI exports.
-"""
 import argparse
 import os
 import sys

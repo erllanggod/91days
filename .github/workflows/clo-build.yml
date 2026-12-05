@@ -204,7 +204,8 @@ jobs:
         run: ./build.sh vanilla $BUILD_FLAGS
 
       - name: Record scout result
-        if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || (steps.build.outcome == 'failure' && !inputs.bypasscharging && !inputs.droidspaces && !inputs.nomount && inputs.clang == 'aosp' && inputs.hz == 'balance' && matrix.lto == 'none'))
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/runner/checkpoint.sh ${{ steps.build.outcome }}

@@ -137,10 +137,6 @@ MK=( make -C "$KERNEL_SRC" O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1
      KCFLAGS="$REPRO_FLAGS" )
 if [[ "$CCACHE_ON" == 1 ]]; then MK+=(CC="ccache clang"); fi
 
-if [[ -n "$ROOT" ]]; then
-  while IFS= read -r _v; do [[ -n "$_v" ]] && MK+=("$_v"); done < <("$PROJ/main/etc/root/load.sh" makevars "$ROOT")
-fi
-
 SOURCE_DIRTY=0
 cleanup_source() {
   local rc=$?
@@ -206,6 +202,8 @@ if [[ "$GATE_ONLY" == 0 ]]; then
   if [[ -n "$ROOT" ]]; then
     step "Integrating root: $ROOT + SUSFS"
     "$PROJ/main/etc/root/load.sh" apply "$ROOT" "$KERNEL_SRC" || die "root $ROOT failed to integrate"
+    _root_mv="$("$PROJ/main/etc/root/load.sh" makevars "$ROOT")"
+    while IFS= read -r _v; do [[ -n "$_v" ]] && MK+=("$_v"); done <<< "$_root_mv"
   fi
 
   FRAGS=("$TREE_DEFCONFIG")
@@ -321,18 +319,23 @@ while IFS= read -r l; do
   esac
 done < "$OUT/composed_defconfig"
 
+{
+  [[ -z "$TREE_SERIES" ]] || awk '!/^[[:space:]]*(#|$)/' "$TREE_SERIES"
+  for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do "$PROJ/main/backports/load.sh" probes "$b"; done
+  for a in ${ADDONS[@]+"${ADDONS[@]}"}; do "$PROJ/main/addons/load.sh" probes "$a"; done
+  [[ -z "$ROOT" ]] || "$PROJ/main/etc/root/load.sh" probes "$ROOT"
+} > "$KOUT/probes.list"
+
 NPROBES=0
 while read -r p cfg sym; do
+  [[ -n "${p:-}" ]] || continue
   [[ "$cfg" == "-" ]] || grep -qx "$cfg=y" "$DOTCFG" || MISS+="  $p: $cfg is not =y"$'\n'
   if [[ "$sym" != "-" ]]; then
     NPROBES=$((NPROBES + 1))
     awk -v s="$sym" '$3==s{f=1} END{exit !f}' "$SMAP" \
       || MISS+="  $p: probe symbol '$sym' missing from System.map"$'\n'
   fi
-done < <({ [[ -z "$TREE_SERIES" ]] || awk '!/^[[:space:]]*(#|$)/' "$TREE_SERIES"
-           for b in ${BACKPORTS[@]+"${BACKPORTS[@]}"}; do "$PROJ/main/backports/load.sh" probes "$b"; done
-           for a in ${ADDONS[@]+"${ADDONS[@]}"}; do "$PROJ/main/addons/load.sh" probes "$a"; done
-           [[ -z "$ROOT" ]] || "$PROJ/main/etc/root/load.sh" probes "$ROOT"; })
+done < "$KOUT/probes.list"
 
 [[ -z "$MISS" ]] || die "built kernel is missing configured features or patch symbols:
 $MISS"

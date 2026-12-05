@@ -41,7 +41,7 @@ new file mode 100644
 index 000000000..ae1f72a12
 --- /dev/null
 +++ b/kernel/sched/cpufreq_sss.c
-@@ -0,0 +1,864 @@
+@@ -0,0 +1,860 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * CPUFreq governor based on scheduler-provided CPU utilization data.
@@ -126,7 +126,7 @@ index 000000000..ae1f72a12
 +
 +        delta_ns = time - sg_policy->last_freq_update_time;
 +
-+        return delta_ns >= sg_policy->min_rate_limit_ns;
++        return delta_ns >= READ_ONCE(sg_policy->min_rate_limit_ns);
 +}
 +
 +static bool sss_up_down_rate_limit(struct sss_policy *sg_policy, u64 time,
@@ -134,17 +134,11 @@ index 000000000..ae1f72a12
 +{
 +        s64 delta_ns = time - sg_policy->last_freq_update_time;
 +
-+        if (next_freq > sg_policy->next_freq) {
-+                bool blocked = delta_ns < sg_policy->up_rate_delay_ns;
++        if (next_freq > sg_policy->next_freq)
++                return delta_ns < READ_ONCE(sg_policy->up_rate_delay_ns);
 +
-+                return blocked;
-+        }
-+
-+        if (next_freq < sg_policy->next_freq) {
-+                bool blocked = delta_ns < sg_policy->down_rate_delay_ns;
-+
-+                return blocked;
-+        }
++        if (next_freq < sg_policy->next_freq)
++                return delta_ns < READ_ONCE(sg_policy->down_rate_delay_ns);
 +
 +        return false;
 +}
@@ -210,6 +204,7 @@ index 000000000..ae1f72a12
 +        unsigned int freq;
 +        unsigned long next_freq = 0;
 +        unsigned int load_pct = 0;
++        unsigned int hfreq, hload;
 +
 +        if (max)
 +                load_pct = (unsigned int)((util * 100) / max);
@@ -223,10 +218,11 @@ index 000000000..ae1f72a12
 +        else
 +                freq = map_util_freq(util, freq, max);
 +
-+        if (tunables->hispeed_freq && load_pct >= tunables->hispeed_load &&
-+            freq < tunables->hispeed_freq) {
-+                freq = tunables->hispeed_freq;
-+        }
++        hfreq = READ_ONCE(tunables->hispeed_freq);
++        hload = READ_ONCE(tunables->hispeed_load);
++
++        if (hfreq && load_pct >= hload && freq < hfreq)
++                freq = hfreq;
 +
 +        if (freq == sg_policy->cached_raw_freq && !sg_policy->need_freq_update)
 +                return sg_policy->next_freq;
@@ -498,12 +494,12 @@ index 000000000..ae1f72a12
 +static void sss_update_rate_limit_ns(struct sss_policy *sg_policy,
 +                                     struct sss_tunables *tunables)
 +{
-+        sg_policy->up_rate_delay_ns =
-+                (s64)tunables->up_rate_limit_us * NSEC_PER_USEC;
-+        sg_policy->down_rate_delay_ns =
-+                (s64)tunables->down_rate_limit_us * NSEC_PER_USEC;
-+        sg_policy->min_rate_limit_ns =
-+                min(sg_policy->up_rate_delay_ns, sg_policy->down_rate_delay_ns);
++        s64 up = (s64)READ_ONCE(tunables->up_rate_limit_us) * NSEC_PER_USEC;
++        s64 down = (s64)READ_ONCE(tunables->down_rate_limit_us) * NSEC_PER_USEC;
++
++        WRITE_ONCE(sg_policy->up_rate_delay_ns, up);
++        WRITE_ONCE(sg_policy->down_rate_delay_ns, down);
++        WRITE_ONCE(sg_policy->min_rate_limit_ns, min(up, down));
 +}
 +
 +static ssize_t up_rate_limit_us_show(struct gov_attr_set *attr_set, char *buf)
@@ -579,7 +575,7 @@ index 000000000..ae1f72a12
 +        if (kstrtouint(buf, 10, &val))
 +                return -EINVAL;
 +
-+        tunables->hispeed_load = min(val, 100U);
++        WRITE_ONCE(tunables->hispeed_load, min(val, 100U));
 +
 +        return count;
 +}
@@ -593,7 +589,7 @@ index 000000000..ae1f72a12
 +        if (kstrtouint(buf, 10, &val))
 +                return -EINVAL;
 +
-+        tunables->hispeed_freq = val;
++        WRITE_ONCE(tunables->hispeed_freq, val);
 +
 +        return count;
 +}
@@ -763,8 +759,8 @@ index 000000000..ae1f72a12
 +                goto stop_kthread;
 +        }
 +
-+        tunables->up_rate_limit_us = 0;
-+        tunables->down_rate_limit_us = 0;
++        tunables->up_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
++        tunables->down_rate_limit_us = tunables->up_rate_limit_us;
 +        tunables->hispeed_load = 90;
 +        tunables->hispeed_freq = 0;
 +
@@ -787,8 +783,8 @@ index 000000000..ae1f72a12
 +        sss_clear_global_tunables();
 +
 +stop_kthread:
-+        sss_kthread_stop(sg_policy);
 +        mutex_unlock(&sss_global_tunables_lock);
++        sss_kthread_stop(sg_policy);
 +
 +free_sg_policy:
 +        sss_policy_free(sg_policy);

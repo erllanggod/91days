@@ -1,10 +1,6 @@
 import re
 import sys
 
-# ACK now passes vaddr into swiotlb_init_io_tlb_pool() instead of deriving it
-# from start. Drop CLO's local "vaddr = swiotlb_phys_to_virt(start)" and give
-# CLO's CONFIG_SWIOTLB_NONLINEAR caller the same vaddr it computed before
-# (tlb == io_tlb_vstart == swiotlb_phys_to_virt(io_tlb_start)).
 path = sys.argv[1]
 with open(path) as f:
     lines = f.read().split("\n")
@@ -28,7 +24,6 @@ if text.count(old) != 1:
     sys.exit(1)
 text = text.replace(old, new)
 
-# every call must use the 6-argument ACK signature
 for mt in re.finditer(r"\bswiotlb_init_io_tlb_pool\(", text):
     if text[:mt.start()].rstrip().endswith("void"):
         continue

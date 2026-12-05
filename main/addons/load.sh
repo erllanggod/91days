@@ -15,7 +15,7 @@ case "$CMD" in
   apply)
     KSRC="${3:?kernel dir}"
     declare -F addon_apply >/dev/null || [[ ${#PATCHES[@]} -gt 0 ]] || { echo "addon '$ADDON' lists no patches and has no addon_apply" >&2; exit 1; }
-    for p in "${PATCHES[@]}"; do
+    for p in ${PATCHES[@]+"${PATCHES[@]}"}; do
       f="$PROJ/main/etc/kabi/$p.patch"
       [[ -f "$f" ]] || { echo "addon '$ADDON': missing $f" >&2; exit 1; }
       git -C "$KSRC" apply --check "$f" 2>/dev/null || { echo "addon '$ADDON': $p.patch does not apply cleanly" >&2; exit 1; }

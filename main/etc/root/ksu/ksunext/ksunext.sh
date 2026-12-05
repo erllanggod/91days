@@ -2,10 +2,8 @@ ROOT_LABEL="KernelSU-Next"
 ROOT_REPO="https://github.com/pershoot/KernelSU-Next"
 ROOT_BRANCH="dev-susfs"
 
-# The version code is counted up to the merge-base with the official dev branch, so pershoot's own commits do not inflate it.
 ROOT_ORIGIN_REFS=("dev https://github.com/KernelSU-Next/KernelSU-Next dev")
 
-# dev-susfs needs a newer SUSFS than FinaSU does, so it tracks its own SUSFS pin.
 SUSFS_KEY="susfs_next"
 
 REQUIRED=(KPROBES KALLSYMS_ALL EXT4_FS

@@ -99,4 +99,5 @@ ZIP="$PROJ/dist/${BRAND}${TREE_PREFIX}-${LABEL}-${STAMP}.zip"
 rm -f "$ZIP"
 ( cd "$AK" && zip -r9 "$ZIP" . -x '.git*' >/dev/null )
 ( cd "$PROJ/dist" && sha256sum "$(basename "$ZIP")" > SHA256SUMS )
+printf '%s\n' "$ZIP" > "$OUT/dist.zip"
 echo "zip: $ZIP"; cat "$PROJ/dist/SHA256SUMS"

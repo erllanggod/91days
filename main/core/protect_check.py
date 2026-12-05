@@ -1,22 +1,6 @@
 #!/usr/bin/env python3
-"""
-protect_check.py — Gate Layer 2: CONFIG_MODULE_SIG_PROTECT Symbol Verifier.
-
-Why this exists:
-  When CONFIG_MODULE_SIG_PROTECT=y on Linux 6.6 (android15-6.6),
-  kernel/module/gki_module.c embeds a sorted array `gki_protected_exports_symbols`
-  in vmlinux generated from `android/abi_gki_protected_exports_aarch64`.
-  At runtime, `verify_exported_symbols()` in `kernel/module/main.c` checks:
-      if (!mod->sig_ok && gki_is_module_protected_export(name))
-          return -EACCES;
-  On GKI devices where we ship only boot.img (not system_dlkm.img or
-  vendor_dlkm.img), stock modules in system_dlkm (e.g. zsmalloc.ko, rfkill.ko)
-  are signed with the OEM/Google stock key, NOT our ephemeral build key. If any
-  symbol exported by a stock module in vendor_dlkm, vendor_boot, or system_dlkm
-  appears in vmlinux's `gki_protected_exports_symbols` (or `protected_symbol_exports`),
-  that stock module will fail to load at boot with -EACCES.
-"""
 import argparse
+import mmap
 import os
 import struct
 import sys
@@ -24,62 +8,68 @@ import sys
 SHT_SYMTAB = 2
 
 def read_protected_symbols_from_vmlinux(vmlinux_path):
-    """Return list of symbol strings inside gki_protected_exports_symbols / protected_symbol_exports in vmlinux."""
     with open(vmlinux_path, "rb") as f:
-        data = f.read()
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        raise ValueError(f"{vmlinux_path}: not a 64-bit little-endian ELF")
+        if os.fstat(f.fileno()).st_size < 64:
+            raise ValueError(f"{vmlinux_path}: not a 64-bit little-endian ELF")
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+                raise ValueError(f"{vmlinux_path}: not a 64-bit little-endian ELF")
 
-    e_shoff = struct.unpack_from("<Q", data, 40)[0]
-    e_shentsize, e_shnum, _ = struct.unpack_from("<HHH", data, 58)
-    shdrs = [
-        struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * e_shentsize)
-        for i in range(e_shnum)
-    ]
+            e_shoff = struct.unpack_from("<Q", data, 40)[0]
+            e_shentsize, e_shnum, _ = struct.unpack_from("<HHH", data, 58)
+            if e_shoff + e_shnum * e_shentsize > len(data):
+                raise ValueError(f"{vmlinux_path}: truncated ELF section headers")
+            shdrs = [
+                struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * e_shentsize)
+                for i in range(e_shnum)
+            ]
 
-    symtab_sh = None
-    for sh in shdrs:
-        if sh[1] == SHT_SYMTAB:
-            symtab_sh = sh
-            break
-    if symtab_sh is None:
-        raise ValueError(f"{vmlinux_path}: no SHT_SYMTAB section found")
+            symtab_sh = None
+            for sh in shdrs:
+                if sh[1] == SHT_SYMTAB:
+                    symtab_sh = sh
+                    break
+            if symtab_sh is None:
+                raise ValueError(f"{vmlinux_path}: no SHT_SYMTAB section found")
 
-    str_sh = shdrs[symtab_sh[6]]
-    strtab = data[str_sh[4] : str_sh[4] + str_sh[5]]
-    symdata = data[symtab_sh[4] : symtab_sh[4] + symtab_sh[5]]
-    entsize = symtab_sh[9] or 24
+            str_sh = shdrs[symtab_sh[6]]
+            strtab = data[str_sh[4] : str_sh[4] + str_sh[5]]
+            symdata = data[symtab_sh[4] : symtab_sh[4] + symtab_sh[5]]
+            entsize = symtab_sh[9] or 24
 
-    target_sym = None
-    for off in range(0, len(symdata), entsize):
-        st_name, st_info, st_other, st_shndx, st_value, st_size = (
-            struct.unpack_from("<IBBHQQ", symdata, off)
-        )
-        end = strtab.find(b"\x00", st_name)
-        if end < 0:
-            continue
-        nm = strtab[st_name:end]
-        if nm in (b"protected_symbol_exports", b"gki_protected_exports_symbols"):
-            target_sym = (st_shndx, st_value, st_size, nm.decode("ascii"))
-            break
+            target_sym = None
+            for off in range(0, len(symdata), entsize):
+                st_name, st_info, st_other, st_shndx, st_value, st_size = (
+                    struct.unpack_from("<IBBHQQ", symdata, off)
+                )
+                end = strtab.find(b"\x00", st_name)
+                if end < 0:
+                    continue
+                nm = strtab[st_name:end]
+                if nm in (b"protected_symbol_exports", b"gki_protected_exports_symbols") or nm.startswith(
+                    (b"protected_symbol_exports.", b"gki_protected_exports_symbols.")
+                ):
+                    target_sym = (st_shndx, st_value, st_size, nm.decode("ascii"))
+                    if st_size > 0:
+                        break
 
-    if target_sym is None:
-        return None  # Symbol not present / optimized out when array size is 0
+            if target_sym is None:
+                return None
 
-    st_shndx, st_value, st_size, _ = target_sym
-    if st_shndx == 0 or st_shndx >= len(shdrs) or st_size == 0:
-        return []
+            st_shndx, st_value, st_size, _ = target_sym
+            if st_shndx == 0 or st_shndx >= len(shdrs) or st_size == 0:
+                return []
 
-    sec = shdrs[st_shndx]
-    sec_addr, sec_off = sec[3], sec[4]
-    file_off = sec_off + (st_value - sec_addr)
-    blob = data[file_off : file_off + st_size]
-    syms = []
-    for raw in blob.split(b"\x00"):
-        s = raw.decode("ascii", "replace").strip()
-        if s:
-            syms.append(s)
-    return syms
+            sec = shdrs[st_shndx]
+            sec_addr, sec_off = sec[3], sec[4]
+            file_off = sec_off + (st_value - sec_addr)
+            blob = data[file_off : file_off + st_size]
+            syms = []
+            for raw in blob.split(b"\x00"):
+                s = raw.decode("ascii", "replace").strip()
+                if s:
+                    syms.append(s)
+            return syms
 
 def load_exports_tsv(path):
     exp = {}

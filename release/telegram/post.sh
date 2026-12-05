@@ -10,8 +10,10 @@ source "$PROJ/main/branding/device.conf"
 : "${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is empty}"
 API="${TELEGRAM_API_BASE:-https://api.telegram.org}/bot${TELEGRAM_TOKEN}"
 
-ZIP="$(ls -1 "$PROJ"/dist/*.zip | head -1)"
 OUT="$PROJ/out/$TAG"
+ZIP=""
+[[ -f "$OUT/dist.zip" ]] && ZIP="$(cat "$OUT/dist.zip")"
+[[ -n "$ZIP" && -f "$ZIP" ]] || ZIP="$(ls -1t "$PROJ"/dist/*.zip 2>/dev/null | head -1 || true)"
 [[ -f "$ZIP" && -f "$OUT/kernel.release" ]] || { echo "missing zip or kernel.release for $TAG" >&2; exit 1; }
 
 esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -77,13 +79,13 @@ CAPTION+=$'\n'
 for b in "${BULLETS[@]}"; do CAPTION+=$'\n'"• $b"; done
 
 DETAIL="<b>Build Info:</b>
-⚙️ Clang: ${CLANG_NAME} ${CLANG_V}
-🔐 SHA256: <code>${SHA256}</code>
-⏱️ Duration: ${DURATION}
-📅 Date: ${BUILD_DATE}
-🧬 Kernel Commit: ${KCOMMIT}
-🛠️ Builder Commit: <a href=\"${BURL}\">${BCOMMIT}</a>
-🏃 Run: <a href=\"${RURL}\">#${GITHUB_RUN_NUMBER:-0}</a>"
+⚙️ Clang: $(esc "$CLANG_NAME") $(esc "$CLANG_V")
+🔐 SHA256: <code>$(esc "$SHA256")</code>
+⏱️ Duration: $(esc "$DURATION")
+📅 Date: $(esc "$BUILD_DATE")
+🧬 Kernel Commit: $(esc "$KCOMMIT")
+🛠️ Builder Commit: <a href=\"$(esc "$BURL")\">$(esc "$BCOMMIT")</a>
+🏃 Run: <a href=\"$(esc "$RURL")\">#$(esc "${GITHUB_RUN_NUMBER:-0}")</a>"
 
 RESP=""
 send() {

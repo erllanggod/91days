@@ -2,7 +2,6 @@ ROOT_LABEL="BakaSU"
 ROOT_REPO="https://github.com/Baka-SU/BakaSU"
 ROOT_BRANCH="main"
 
-# main needs a newer SUSFS than FinaSU does, so it tracks the newer SUSFS pin.
 SUSFS_KEY="susfs_next"
 
 REQUIRED=(KPROBES KALLSYMS_ALL EXT4_FS

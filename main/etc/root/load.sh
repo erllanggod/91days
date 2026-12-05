@@ -13,7 +13,6 @@ root_dynamic_makevars() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
 
-# Pins live in main/config/checkpoint.json; the scout step (.github/runner/scout.sh) may override them per run.
 CHECKPOINT="$PROJ/main/config/checkpoint.json"
 good_of() { jq -r --arg k "$1" '.[$k].good // empty' "$CHECKPOINT"; }
 pin_of() { local v="PIN_${1^^}"; echo "${!v:-$(good_of "$1")}"; }
@@ -22,7 +21,11 @@ SUSFS_REF="$(pin_of "$SUSFS_KEY")"
 
 fetch_pin() {
   local url="$1" ref="$2" dir="$3" depth="$4"
-  if [[ -d "$dir/.git" && "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" == "$ref" ]]; then return 0; fi
+  if [[ -d "$dir/.git" && "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" == "$ref" ]]; then
+    git -C "$dir" checkout -q -f --detach "$ref"
+    git -C "$dir" clean -ffdq
+    return 0
+  fi
   rm -rf "$dir"; mkdir -p "$dir"
   git -C "$dir" init -q
   git -C "$dir" remote add origin "$url"
@@ -70,8 +73,6 @@ PY
 
     fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
-    # Some Kbuilds count commits from the merge-base with origin/<base branch> to leave a fork's own commits out of the
-    # version code. A pinned checkout has no such ref, so recreate it: "<name> <repo> <branch>" -> refs/remotes/origin/<name>.
     if [[ ${#ROOT_ORIGIN_REFS[@]} -gt 0 ]]; then
       git -C "$WORK/$ROOT" checkout -q -B "$ROOT_BRANCH"
       for _o in "${ROOT_ORIGIN_REFS[@]}"; do
@@ -79,12 +80,10 @@ PY
         git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/remotes/origin/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
       done
     fi
-    # Kbuilds that count commits on a local branch (rev-list --count main): "<branch> <repo> <upstream branch>" -> refs/heads/<branch>.
     for _o in ${ROOT_LOCAL_REFS[@]+"${ROOT_LOCAL_REFS[@]}"}; do
       set -- $_o
       git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/heads/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
     done
-    # extra source repos (pinned and scouted like the root) whose commits get applied on top of the root source
     for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do
       set -- $_e; _k="$1"; _r="$(pin_of "$_k")"
       [[ -n "$_r" ]] || { echo "no pin for '$_k' in $CHECKPOINT" >&2; exit 1; }
@@ -98,12 +97,19 @@ PY
       git -C "$WORK/$ROOT" apply --whitespace=nowarn "$WORK/commit-$_k-$_off.patch"
       echo "   applied $_k~$_off (${_sha:0:8}) to $ROOT"
     done
-    for _l in ${ROOT_KBUILD_APPEND[@]+"${ROOT_KBUILD_APPEND[@]}"}; do
-      grep -qxF "$_l" "$WORK/$ROOT/kernel/Kbuild" || printf '%s\n' "$_l" >> "$WORK/$ROOT/kernel/Kbuild"
-    done
+    if [[ ${#ROOT_KBUILD_APPEND[@]} -gt 0 ]] && ! grep -qxF "# 91days:$ROOT" "$WORK/$ROOT/kernel/Kbuild"; then
+      {
+        printf '\n# 91days:%s\n' "$ROOT"
+        printf '%s\n' "${ROOT_KBUILD_APPEND[@]}"
+      } >> "$WORK/$ROOT/kernel/Kbuild"
+    fi
     ln -sfn "$WORK/$ROOT/kernel" "$KSRC/drivers/kernelsu"
     grep -q kernelsu "$KSRC/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KSRC/drivers/Makefile"
-    grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig" || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$KSRC/drivers/Kconfig"
+    if ! grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig"; then
+      awk '/^endmenu/ { last = NR } { l[NR] = $0 }
+           END { for (i = 1; i <= NR; i++) { if (i == last) print "source \"drivers/kernelsu/Kconfig\""; print l[i] } }' \
+        "$KSRC/drivers/Kconfig" > "$KSRC/drivers/Kconfig.tmp" && mv "$KSRC/drivers/Kconfig.tmp" "$KSRC/drivers/Kconfig"
+    fi
     grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig" || { echo "failed to hook drivers/Kconfig" >&2; exit 1; }
     echo "   integrated $ROOT_LABEL @ ${ROOT_REF:0:8}" ;;
   required) for c in ${REQUIRED[@]+"${REQUIRED[@]}"}; do echo "CONFIG_$c=y"; done ;;
@@ -115,9 +121,8 @@ PY
     for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do echo "$_e"; done
     echo "$SUSFS_KEY $SUSFS_REPO $SUSFS_BRANCH" ;;
   managerinfo)
-    # "<name> <tag> (<version code>[/<uapi>])", read from the root source that was built and the build log
     LOG="${3:-}"
-    if [[ -n "$ROOT_TAGS_REPO" ]]; then   # manager releases are tagged in another repo: show its newest tag
+    if [[ -n "$ROOT_TAGS_REPO" ]]; then
       tag="$(git ls-remote --tags "$ROOT_TAGS_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
     else
       tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"

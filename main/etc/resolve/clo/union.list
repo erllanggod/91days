@@ -1,4 +1,2 @@
-# Conflicted files resolved by keeping both sides (CLO lines first, then ACK
-# lines not already present). Used for symbol lists and additive Kconfig hunks.
 android/abi_gki_aarch64_qcom
 arch/arm64/Kconfig

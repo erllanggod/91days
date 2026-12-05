@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ClangBuiltLinux: kernel.org slim LLVM toolchains.
-# CBL_VERSION is "latest" (highest x.y.z published on kernel.org) or an exact version such as 22.1.8.
 DEST="${1:-.build/clang}"
 CBL_VERSION="${CBL_VERSION:-latest}"
 BASE="https://cdn.kernel.org/pub/tools/llvm"
@@ -13,7 +11,7 @@ if [[ "$CBL_VERSION" == latest ]]; then
     idx="$(curl -fsSL --max-time 60 --retry 3 "$u" || true)"
     [[ -n "$idx" ]] && break
   done
-  CBL_VERSION="$(grep -oE 'llvm-[0-9]+\.[0-9]+\.[0-9]+-x86_64\.tar\.xz' <<<"$idx" | sed -E 's/^llvm-(.*)-x86_64\.tar\.xz$/\1/' | sort -uV | tail -1)"
+  CBL_VERSION="$(grep -oE 'llvm-[0-9]+\.[0-9]+\.[0-9]+-x86_64\.tar\.xz' <<<"$idx" | sed -E 's/^llvm-(.*)-x86_64\.tar\.xz$/\1/' | sort -uV | tail -1 || true)"
   [[ -n "$CBL_VERSION" ]] || { echo "cbl: cannot resolve the latest version from kernel.org" >&2; exit 1; }
 fi
 [[ "$CBL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "cbl: bad version '$CBL_VERSION'" >&2; exit 1; }

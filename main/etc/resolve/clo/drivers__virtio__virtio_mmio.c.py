@@ -1,8 +1,5 @@
 import sys
 
-# ACK dropped the per-device virtqueue list (lock + virtqueues) for
-# virtio_device_for_each_vq() and added wake_irq_enabled; CLO adds mem_pool.
-# The rest of the file already auto-merged to the list-free ACK code.
 path = sys.argv[1]
 with open(path) as f:
     lines = f.read().split("\n")

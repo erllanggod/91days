@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Scout: for the selected root, try the newest upstream commit of the root source and of SUSFS.
-#   - a new commit is used as a "candidate" (at most one candidate per run, so a failure has one suspect)
-#   - a known-bad or unreachable upstream falls back to the last pin that built fine
-# The result is exported through GITHUB_ENV; checkpoint.sh promotes or blacklists the candidate afterwards.
 set -euo pipefail
 
 ROOT="${1:?usage: scout.sh <root>}"
@@ -28,7 +24,7 @@ resolve() {
     warn "$key: cannot reach $repo ($branch), using good ${good:0:8}"; ref="$good"
   elif [[ "$latest" == "$good" ]]; then
     log "$key: up to date at ${good:0:8}"; ref="$good"
-  elif jq -e --arg k "$key" --arg s "$latest" '.[$k].bad | index($s)' "$CK" >/dev/null; then
+  elif jq -e --arg k "$key" --arg s "$latest" '(.[$k].bad // []) | index($s)' "$CK" >/dev/null; then
     warn "$key: latest ${latest:0:8} is known bad, falling back to good ${good:0:8}"; ref="$good"
   elif [[ -n "$CLAIMED" ]]; then
     log "$key: new commit ${latest:0:8} postponed ($CLAIMED is the candidate this run), using good ${good:0:8}"; ref="$good"
@@ -41,6 +37,8 @@ resolve() {
   fi
 }
 
+COMPS="$("$PROJ/main/etc/root/load.sh" components "$ROOT")"
 while read -r key repo branch; do
+  [[ -n "${key:-}" ]] || continue
   resolve "$key" "$repo" "$branch"
-done < <("$PROJ/main/etc/root/load.sh" components "$ROOT")
+done <<< "$COMPS"
