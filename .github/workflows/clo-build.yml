@@ -31,10 +31,6 @@ on:
         description: Bypass Charging
         type: boolean
         default: false
-      droidspaces:
-        description: Droidspaces
-        type: boolean
-        default: false
       nomount:
         description: NoMount
         type: boolean
@@ -166,9 +162,6 @@ jobs:
           if [ "${{ inputs.bypasscharging }}" = "true" ]; then
             flags="$flags --bypasscharging"; tag="$tag-bypasscharging"
           fi
-          if [ "${{ inputs.droidspaces }}" = "true" ]; then
-            flags="$flags --droidspaces"; tag="$tag-droidspaces"
-          fi
           if [ "${{ inputs.nomount }}" = "true" ]; then
             flags="$flags --nomount"; tag="$tag-nomount"
           fi
@@ -204,7 +197,7 @@ jobs:
         run: ./build.sh vanilla $BUILD_FLAGS
 
       - name: Record scout result
-        if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || (steps.build.outcome == 'failure' && !inputs.bypasscharging && !inputs.droidspaces && !inputs.nomount && inputs.clang == 'aosp' && inputs.hz == 'balance' && matrix.lto == 'none'))
+        if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || (steps.build.outcome == 'failure' && !inputs.bypasscharging && !inputs.nomount && inputs.clang == 'aosp' && inputs.hz == 'balance' && matrix.lto == 'none'))
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

@@ -55,7 +55,6 @@ ROOT_LINE=""
 [[ -z "$ROOT_NAME" ]] || ROOT_LINE="$("$PROJ/main/etc/root/load.sh" managerinfo "$ROOT_NAME" "$OUT/build.log")"
 
 mapfile -t BULLETS < <("$PROJ/main/etc/tree/load.sh" bullets "$TREE")
-[[ "$TAG" == *droidspaces* ]] && BULLETS+=("Droidspaces")
 [[ "$TAG" == *bypasscharging* ]] && BULLETS+=("Bypass Charging")
 [[ "$TAG" == *-nomount* ]] && BULLETS+=("NoMount $("$PROJ/main/addons/load.sh" version nomount 2>/dev/null || true)")
 [[ -n "$ROOT_NAME" ]] && BULLETS+=("SuSFS $SUSFS_VERSION")
