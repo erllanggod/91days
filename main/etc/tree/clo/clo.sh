@@ -9,7 +9,7 @@ TREE_DEFCONFIG="$DIR/clo_defconfig"
 TREE_SERIES=""
 
 TREE_PATCHES=(gki-protect-no-module-exports.patch kabi-genksyms-counted-by.patch)
-TREE_BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds ntsync bbr3 hid-ds4-clones)
+TREE_BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds fd-fastpath cow-lru-drain pipe-poll-once f2fs-hole-readahead ntsync bbr3 hid-ds4-clones)
 TREE_ADDONS=(baseband-guard boeffla rekernel tcpbrutal)
 
 TREE_BULLETS=(
