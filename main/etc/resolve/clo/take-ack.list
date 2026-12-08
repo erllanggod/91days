@@ -1,3 +1,5 @@
 Documentation/arch/arm64/silicon-errata.rst
 android/abi_gki_aarch64.stg
 drivers/hid/hid-core.c
+drivers/hid/hid-vivaldi-common.c
+drivers/usb/gadget/function/android_f_accessory.c
