@@ -149,6 +149,6 @@ jobs:
           git push "$url" "HEAD:refs/heads/${BRANCH}"
           echo "pushed ${BRANCH} ($(git rev-parse HEAD))"
           if [ "$SET_MAIN" = "true" ]; then
-            git push "$url" "HEAD:refs/heads/main"
+            git push --force "$url" "HEAD:refs/heads/main"
             echo "updated main to $(git rev-parse HEAD)"
           fi
