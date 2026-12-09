@@ -8,7 +8,7 @@ HERE="$PROJ/main/etc/root"
 WORK="${ROOT_WORK:-$PROJ/.build/root}"
 
 [[ -f "$HERE/ksu/$ROOT/$ROOT.sh" ]] || { echo "unknown root '$ROOT' (no $HERE/ksu/$ROOT/$ROOT.sh)" >&2; exit 1; }
-REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_LOCAL_REFS=(); ROOT_TAGS_REPO=""
+REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_LOCAL_REFS=(); ROOT_TAGS_REPO=""; ROOT_MIRROR_REPO=""
 root_dynamic_makevars() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
@@ -20,22 +20,30 @@ ROOT_REF="$(pin_of "$ROOT")"
 SUSFS_REF="$(pin_of "$SUSFS_KEY")"
 
 fetch_pin() {
-  local url="$1" ref="$2" dir="$3" depth="$4"
+  local url="$1" ref="$2" dir="$3" depth="$4" fallback="${5:-}"
   if [[ -d "$dir/.git" && "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" == "$ref" ]]; then
     git -C "$dir" checkout -q -f --detach "$ref"
     git -C "$dir" clean -ffdq
     return 0
   fi
-  rm -rf "$dir"; mkdir -p "$dir"
-  git -C "$dir" init -q
-  git -C "$dir" remote add origin "$url"
-  if [[ "$depth" == shallow ]]; then
-    git -C "$dir" fetch -q --depth=1 origin "$ref"
-  else
-    git -C "$dir" fetch -q --filter=blob:none --tags origin "$ref"
-  fi
+  local src="" ok=0 attempt
+  for src in "$url" ${fallback:+"$fallback"}; do
+    for attempt in 1 2 3; do
+      rm -rf "$dir"; mkdir -p "$dir"
+      git -C "$dir" init -q
+      git -C "$dir" remote add origin "$src"
+      if [[ "$depth" == shallow ]]; then
+        if git -C "$dir" fetch -q --depth=1 origin "$ref"; then ok=1; break 2; fi
+      else
+        if git -C "$dir" fetch -q --filter=blob:none --tags origin "$ref"; then ok=1; break 2; fi
+      fi
+      [[ "$attempt" -lt 3 ]] && sleep 3
+    done
+    [[ -n "$fallback" && "$src" == "$url" ]] && echo "   fetch failed from $url, trying mirror $fallback" >&2
+  done
+  [[ "$ok" == 1 ]] || { echo "failed to fetch $ref from $url${fallback:+ or $fallback}" >&2; exit 1; }
   git -C "$dir" checkout -q FETCH_HEAD
-  [[ "$(git -C "$dir" rev-parse HEAD)" == "$ref" ]] || { echo "pin mismatch for $url" >&2; exit 1; }
+  [[ "$(git -C "$dir" rev-parse HEAD)" == "$ref" ]] || { echo "pin mismatch for $src" >&2; exit 1; }
 }
 
 case "$CMD" in
@@ -71,7 +79,7 @@ PY
     done
     echo "   copied ${#SUSFS_FILES[@]} SUSFS source files"
 
-    fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full
+    fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full "$ROOT_MIRROR_REPO"
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
     if [[ ${#ROOT_ORIGIN_REFS[@]} -gt 0 ]]; then
       git -C "$WORK/$ROOT" checkout -q -B "$ROOT_BRANCH"
@@ -82,7 +90,13 @@ PY
     fi
     for _o in ${ROOT_LOCAL_REFS[@]+"${ROOT_LOCAL_REFS[@]}"}; do
       set -- $_o
-      git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/heads/$1" || { echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1; }
+      if ! git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/heads/$1"; then
+        if [[ -n "$ROOT_MIRROR_REPO" && "$2" == "$ROOT_REPO" ]]; then
+          git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$ROOT_MIRROR_REPO" "+refs/heads/$3:refs/heads/$1" || { echo "$ROOT: cannot fetch $2 or $ROOT_MIRROR_REPO $3 for the version base" >&2; exit 1; }
+        else
+          echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1
+        fi
+      fi
     done
     for _e in ${ROOT_EXTRAS[@]+"${ROOT_EXTRAS[@]}"}; do
       set -- $_e; _k="$1"; _r="$(pin_of "$_k")"
@@ -124,6 +138,9 @@ PY
     LOG="${3:-}"
     if [[ -n "$ROOT_TAGS_REPO" ]]; then
       tag="$(git ls-remote --tags "$ROOT_TAGS_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
+      if [[ -z "$tag" && -n "$ROOT_MIRROR_REPO" && "$ROOT_TAGS_REPO" == "$ROOT_REPO" ]]; then
+        tag="$(git ls-remote --tags "$ROOT_MIRROR_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
+      fi
     else
       tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"
     fi

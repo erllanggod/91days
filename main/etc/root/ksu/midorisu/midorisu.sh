@@ -1,9 +1,7 @@
 ROOT_LABEL="MidoriSU"
-ROOT_REPO="https://github.com/KOWX712/KernelSU"
-ROOT_BRANCH="master"
+ROOT_REPO="https://github.com/midori01/KernelSU"
+ROOT_BRANCH="kow"
 
-ROOT_EXTRAS=("midorisu_kow https://github.com/midori01/KernelSU kow")
-ROOT_COMMITS=("midorisu_kow 2" "midorisu_kow 1" "midorisu_kow 0")
 ROOT_KBUILD_APPEND=("ccflags-y += -Wno-pointer-bool-conversion")
 
 SUSFS_PATCH="susfs-hooks-deinlined"

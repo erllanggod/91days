@@ -1,6 +1,7 @@
 ZAKO="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
 ROOT_LABEL="SukiSU-Nova"
 ROOT_REPO="$ZAKO"
+ROOT_MIRROR_REPO="https://github.com/erllanggod/SukiSU-Nova.git"
 ROOT_BRANCH="builtin"
 
 ROOT_LOCAL_REFS=("main $ZAKO main")
