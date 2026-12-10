@@ -78,6 +78,52 @@ PY
       cp "$WORK/susfs/kernel_patches/$f" "$KSRC/$f"
     done
     echo "   copied ${#SUSFS_FILES[@]} SUSFS source files"
+    python3 - "$patch" "$KSRC/fs/susfs.c" "$KSRC/security/selinux/ss/services.c" "$KSRC/fs/namespace.c" <<'PY'
+import os, re, sys
+
+patch_text = open(sys.argv[1]).read()
+type_kw = {"void","char","short","int","long","signed","unsigned","bool","u8","u16","u32","u64","s8","s16","s32","s64","size_t","ssize_t","dev_t","uid_t","gid_t","umode_t","gfp_t","loff_t","pgoff_t","sector_t","*"}
+
+def norm_params(pstr):
+    pstr = re.sub(r'/\*.*?\*/', '', pstr, flags=re.S)
+    pstr = re.sub(r'\b(__user|__rcu|__force|__iomem|const|restrict)\b', '', pstr)
+    pstr = " ".join(pstr.split()).strip()
+    if not pstr or pstr == "void":
+        return []
+    out = []
+    for part in pstr.split(","):
+        toks = re.sub(r'\s*\*\s*', ' * ', part).strip().split()
+        if len(toks) >= 2 and toks[-1] not in type_kw and re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', toks[-1]) and toks[-2] not in {"struct","enum","union"}:
+            toks = toks[:-1]
+        out.append(" ".join(toks).replace(" * *", " **").replace(" *", "*"))
+    return out
+
+defs = {}
+def_re = re.compile(r'^(?!\s*(?:extern|static|#|if|else|while|for|switch|return)\b)[^\n;{}]*?\b(susfs_[A-Za-z0-9_]+)\s*\(([^;{}]*)\)\s*\{', re.M)
+for src in sys.argv[2:]:
+    if os.path.isfile(src):
+        for m in def_re.finditer(open(src).read()):
+            defs[m.group(1)] = norm_params(m.group(2))
+
+added = "\n".join(l[1:] for l in patch_text.splitlines() if l.startswith("+") and not l.startswith("+++"))
+ext_re = re.compile(r'^\s*extern\b[^;]*?\b(susfs_[A-Za-z0-9_]+)\s*\(([^;]*)\)\s*;', re.M)
+checked = 0
+errs = []
+for m in ext_re.finditer(added):
+    fn, params = m.group(1), norm_params(m.group(2))
+    if fn in defs:
+        checked += 1
+        if params != defs[fn]:
+            errs.append(f"{fn}: patch ({', '.join(params)}) != def ({', '.join(defs[fn])})")
+
+if checked == 0:
+    sys.exit("susfs: ABI guard checked 0 declarations against fs/susfs.c")
+if errs:
+    for e in errs:
+        print(f"susfs ABI mismatch: {e}", file=sys.stderr)
+    sys.exit(1)
+print(f"   verified {checked} SUSFS extern signatures against source")
+PY
 
     fetch_pin "$ROOT_REPO" "$ROOT_REF" "$WORK/$ROOT" full "$ROOT_MIRROR_REPO"
     [[ -d "$WORK/$ROOT/kernel" ]] || { echo "$ROOT: kernel/ missing in checkout" >&2; exit 1; }
