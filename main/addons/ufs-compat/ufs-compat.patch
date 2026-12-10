@@ -58,13 +58,17 @@ index 5ac645f..5c292c1 100644
  		return -EINVAL;
  	}
 diff --git a/drivers/ufs/core/ufshcd-priv.h b/drivers/ufs/core/ufshcd-priv.h
-index d2e06c3..2fafb17 100644
+index d2e06c3..1ea4325 100644
 --- a/drivers/ufs/core/ufshcd-priv.h
 +++ b/drivers/ufs/core/ufshcd-priv.h
-@@ -10,18 +10,128 @@
+@@ -10,18 +10,146 @@
   * @rtt_cap -  bDeviceRTTCap
   * @nortt - Max outstanding RTTs supported by controller
   */
++#define UFSHCD_DEV_CMD_UNKNOWN	0x55465330U
++#define UFSHCD_DEV_CMD_MODERN	0x5546534dU
++#define UFSHCD_DEV_CMD_LEGACY	0x5546534cU
++
 +struct ufs_hba_priv_modern {
 +	struct ufs_hba hba;
 +	struct completion dev_cmd_compl;
@@ -83,7 +87,7 @@ index d2e06c3..2fafb17 100644
  	struct completion dev_cmd_compl;
  	u8 rtt_cap;
  	int nortt;
-+	bool is_legacy_priv;
++	u32 dev_cmd_mode;
 +	struct completion legacy_dev_cmd_compl;
  };
  
@@ -113,10 +117,24 @@ index d2e06c3..2fafb17 100644
 +static inline bool ufshcd_use_legacy_dev_cmd(struct ufs_hba *hba)
 +{
 +	struct ufs_hba_priv *priv = to_hba_priv(hba);
++	u32 mode = READ_ONCE(priv->dev_cmd_mode);
++	const struct list_head *head;
 +
-+	if (priv->is_legacy_priv)
++	if (likely(mode == UFSHCD_DEV_CMD_MODERN))
++		return false;
++	if (mode == UFSHCD_DEV_CMD_LEGACY)
 +		return true;
-+	return !READ_ONCE(priv->dev_cmd_compl.wait.task_list.next);
++	if (mode != UFSHCD_DEV_CMD_UNKNOWN)
++		return false;
++
++	head = &priv->dev_cmd_compl.wait.task_list;
++	if (READ_ONCE(head->next) == head && READ_ONCE(head->prev) == head) {
++		WRITE_ONCE(priv->dev_cmd_mode, UFSHCD_DEV_CMD_MODERN);
++		return false;
++	}
++
++	WRITE_ONCE(priv->dev_cmd_mode, UFSHCD_DEV_CMD_LEGACY);
++	return true;
 +}
 +
 +static inline struct completion *ufshcd_get_legacy_dev_cmd_compl(struct ufs_hba *hba)
@@ -191,7 +209,7 @@ index d2e06c3..2fafb17 100644
  {
  	return !hba->shutting_down;
 diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
-index dc0de01..5e60039 100644
+index dc0de01..7e05d26 100644
 --- a/drivers/ufs/core/ufshcd.c
 +++ b/drivers/ufs/core/ufshcd.c
 @@ -2342,7 +2342,7 @@ static inline int ufshcd_hba_capabilities(struct ufs_hba *hba)
@@ -391,7 +409,7 @@ index dc0de01..5e60039 100644
  
  	model_index = desc_buf[DEVICE_DESC_PARAM_PRDCT_NAME];
  
-@@ -10497,6 +10524,32 @@ static int ufshcd_set_dma_mask(struct ufs_hba *hba)
+@@ -10497,6 +10524,37 @@ static int ufshcd_set_dma_mask(struct ufs_hba *hba)
  	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32));
  }
  
@@ -416,11 +434,24 @@ index dc0de01..5e60039 100644
 +
 +	hba = shost_priv(shost);
 +	priv = to_hba_priv(hba);
-+	init_completion(&priv->legacy_dev_cmd_compl);
-+	if ((size_t)privsize < sizeof(struct ufs_hba_priv_modern))
-+		priv->is_legacy_priv = true;
++	if ((size_t)privsize < sizeof(struct ufs_hba_priv_modern)) {
++		init_completion(&priv->legacy_dev_cmd_compl);
++		WRITE_ONCE(priv->dev_cmd_mode, UFSHCD_DEV_CMD_LEGACY);
++	} else if ((size_t)privsize == sizeof(struct ufs_hba_priv_modern) ||
++		   (size_t)privsize == sizeof(struct ufs_hba_priv)) {
++		init_completion(&priv->legacy_dev_cmd_compl);
++		WRITE_ONCE(priv->dev_cmd_mode, UFSHCD_DEV_CMD_UNKNOWN);
++	}
 +}
 +
  /**
   * ufshcd_alloc_host - allocate Host Bus Adapter (HBA)
   * @dev: pointer to device handle
+@@ -10587,6 +10645,7 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
+ 	hba->vps = &ufs_hba_vps;
+ 
+ 	init_completion(&to_hba_priv(hba)->dev_cmd_compl);
++	WRITE_ONCE(to_hba_priv(hba)->dev_cmd_mode, UFSHCD_DEV_CMD_MODERN);
+ 
+ 	err = ufshcd_hba_init(hba);
+ 	if (err)

@@ -244,8 +244,7 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     echo "CONFIG_LOCALVERSION=\"$LOCALVERSION_STR\""
     echo "CONFIG_LOCALVERSION_AUTO=y"
     echo "CONFIG_MODULE_SCMVERSION=y"
-    echo "CONFIG_TRIM_UNUSED_KSYMS=y"
-    echo "CONFIG_UNUSED_KSYMS_WHITELIST=\"$KOUT/abi_symbollist.raw\""
+    echo "# CONFIG_TRIM_UNUSED_KSYMS is not set"
   } > "$COMPOSED"
 
   step "Merging ${FRAGS[*]#$PROJ/} + brand ($LOCALVERSION_STR)"
@@ -260,6 +259,7 @@ if [[ "$GATE_ONLY" == 0 ]]; then
   for inv in CONFIG_LOCALVERSION_AUTO=y CONFIG_MODULE_SCMVERSION=y CONFIG_PAHOLE_HAS_BTF_TAG=y CONFIG_CFI_CLANG=y $LTO_INVARIANTS $HZ_INVARIANTS; do
     grep -qx "$inv" "$KOUT/.config" || die "KMI config invariant missing after olddefconfig: $inv"
   done
+  ! grep -qx "CONFIG_TRIM_UNUSED_KSYMS=y" "$KOUT/.config" || die "CONFIG_TRIM_UNUSED_KSYMS must stay disabled for cross-firmware module compatibility"
 
   if [[ -n "$ROOT" ]]; then
     step "Pre-generating SELinux headers for the root driver"

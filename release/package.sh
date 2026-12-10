@@ -40,6 +40,12 @@ done
 NAMELINES=""; i=1
 for n in $DEVICE_NAMES; do NAMELINES+="device.name${i}=${n}"$'\n'; i=$((i+1)); done
 
+LABEL="Vanilla"
+for _r in "$PROJ"/main/etc/root/ksu/*/; do
+  _n="$(basename "$_r")"
+  [[ "$VARIANT" == *-"$_n" ]] && LABEL="$("$PROJ/main/etc/root/load.sh" label "$_n")-SUSFS"
+done
+
 cat > "$AK/anykernel.sh" <<AKEOF
 properties() { '
 kernel.string=${BRAND} Kernel ${KREL} (${DATE})
@@ -81,6 +87,41 @@ if [ -f "\$SPLITIMG/ramdisk.cpio" ] || [ -d "\$SPLITIMG/vendor_ramdisk" ]; then
 else
   flash_boot;
 fi
+AKEOF
+
+if [[ "$LABEL" != "Vanilla" ]]; then
+  cat >> "$AK/anykernel.sh" <<'AKEOF'
+
+for _ib in \
+  "/dev/block/by-name/init_boot$SLOT" \
+  "/dev/block/bootdevice/by-name/init_boot$SLOT" \
+  /dev/block/platform/*/by-name/init_boot$SLOT \
+  /dev/block/platform/*/*/by-name/init_boot$SLOT \
+  "/dev/init_boot$SLOT"
+do
+  if [ -e "$_ib" ]; then
+    rm -f "$AKHOME"/Image* "$AKHOME"/zImage*;
+    NO_BLOCK_DISPLAY=1;
+    BLOCK=init_boot;
+    reset_ak;
+    split_boot;
+    if [ -f "$SPLITIMG/ramdisk.cpio" ] && \
+       "$BIN/magiskboot" cpio "$SPLITIMG/ramdisk.cpio" "test" 2>/dev/null && \
+       "$BIN/magiskboot" cpio "$SPLITIMG/ramdisk.cpio" "exists kernelsu.ko" 2>/dev/null && \
+       "$BIN/magiskboot" cpio "$SPLITIMG/ramdisk.cpio" "exists init.real" 2>/dev/null; then
+      ui_print " -> Removing leftover KernelSU LKM from init_boot...";
+      if "$BIN/magiskboot" cpio "$SPLITIMG/ramdisk.cpio" "rm kernelsu.ko" "mv init.real init" 2>/dev/null; then
+        cp -f "$SPLITIMG/ramdisk.cpio" "$AKHOME/ramdisk-new.cpio";
+        flash_boot;
+      fi;
+    fi;
+    break;
+  fi;
+done
+AKEOF
+fi
+
+cat >> "$AK/anykernel.sh" <<'AKEOF'
 
 ui_print " ";
 ui_print " BOOM. New kernel loaded, reboot to see the damage.";
@@ -88,11 +129,6 @@ ui_print " ";
 AKEOF
 
 mkdir -p "$PROJ/dist"
-LABEL="Vanilla"
-for _r in "$PROJ"/main/etc/root/ksu/*/; do
-  _n="$(basename "$_r")"
-  [[ "$VARIANT" == *-"$_n" ]] && LABEL="$("$PROJ/main/etc/root/load.sh" label "$_n")-SUSFS"
-done
 TREE_PREFIX=""
 [[ "$TREE" == qwerty ]] || TREE_PREFIX="-${TREE^^}"
 ZIP="$PROJ/dist/${BRAND}${TREE_PREFIX}-${LABEL}-${STAMP}.zip"
