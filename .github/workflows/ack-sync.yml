@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 90
     env:
       KERNEL_REPO: erllanggod/qwerty
+      ACK_URL: https://android.googlesource.com/kernel/common
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,9 +44,21 @@ jobs:
           git clone -q --no-checkout "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" k
           cd k
           git remote set-url origin "https://github.com/${KERNEL_REPO}.git"
-          git rev-parse --verify -q "refs/remotes/origin/${{ inputs.ack_branch }}" >/dev/null || { echo "::error::mirror branch ${{ inputs.ack_branch }} not found in ${KERNEL_REPO}"; exit 1; }
-          git update-ref refs/remotes/ack/lts "refs/remotes/origin/${{ inputs.ack_branch }}"
-          echo "ACK mirror: $(git rev-list --count ack/lts) commits, $(git show ack/lts:Makefile | sed -n 2,4p | tr '\n' ' ')"
+          upstream_tip="$(git ls-remote "$ACK_URL" "refs/heads/${{ inputs.ack_branch }}" 2>/dev/null | awk '{print $1}' || true)"
+          local_tip="$(git rev-parse --verify -q "refs/remotes/origin/${{ inputs.ack_branch }}" 2>/dev/null || true)"
+          if [ -n "$upstream_tip" ] && [ "$upstream_tip" = "$local_tip" ]; then
+            git update-ref refs/remotes/ack/lts "refs/remotes/origin/${{ inputs.ack_branch }}"
+          else
+            for i in 1 2 3 4 5; do
+              git fetch -q --no-tags "$ACK_URL" "+refs/heads/${{ inputs.ack_branch }}:refs/remotes/ack/lts" && break
+              if [ "$i" = 5 ]; then
+                [ -n "$local_tip" ] || { echo "::error::failed to fetch ${{ inputs.ack_branch }} from ${ACK_URL}"; exit 1; }
+                git update-ref refs/remotes/ack/lts "refs/remotes/origin/${{ inputs.ack_branch }}"
+              fi
+              sleep 20
+            done
+          fi
+          echo "ACK target: $(git rev-list --count ack/lts) commits, $(git show ack/lts:Makefile | sed -n 2,4p | tr '\n' ' ')"
           echo "kernel main: $(git show origin/main:Makefile | sed -n 2,4p | tr '\n' ' ')"
 
       - name: Find the ACK commit the kernel is based on
@@ -116,6 +129,9 @@ jobs:
           cd k
           case "$BRANCH" in lts-6.6.*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1;; esac
           url="https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git"
+          case "${{ inputs.ack_branch }}" in main|susfs-hooks|_mirror_tmp_*) ;; *)
+            git push -q "$url" "refs/remotes/ack/lts:refs/heads/${{ inputs.ack_branch }}" || true
+          ;; esac
           if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
             echo "::error::branch $BRANCH already exists in the kernel repo; not overwriting it"; exit 1
           fi

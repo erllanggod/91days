@@ -15,7 +15,17 @@ case "$OUTCOME" in
 esac
 
 REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+if [[ "$OUTCOME" == "success" && "$KEY" == "sukisu" && -n "${MIRROR_TOKEN:-}" && -d "$PROJ/.build/root/sukisu/.git" ]]; then
+  MURL="https://x-access-token:${MIRROR_TOKEN}@github.com/erllanggod/SukiSU-Nova.git"
+  git -C "$PROJ/.build/root/sukisu" push -q --force "$MURL" "$REF:refs/heads/builtin" 2>/dev/null || true
+  if git -C "$PROJ/.build/root/sukisu" rev-parse --verify -q refs/heads/main >/dev/null; then
+    git -C "$PROJ/.build/root/sukisu" push -q --force "$MURL" refs/heads/main:refs/heads/main 2>/dev/null || true
+  fi
+  git -C "$PROJ/.build/root/sukisu" push -q --force "$MURL" --tags 2>/dev/null || true
+fi
 
 for attempt in 1 2 3 4 5; do
   rm -rf "$TMP/r"

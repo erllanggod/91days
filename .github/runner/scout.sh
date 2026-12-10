@@ -19,7 +19,7 @@ resolve() {
   local key="$1" repo="$2" branch="$3" good latest ref="" cand=0
   good="$(jq -r --arg k "$key" '.[$k].good // empty' "$CK")"
   [[ -n "$good" ]] || { warn "$key: no good pin in checkpoint.json"; exit 1; }
-  latest="$(git ls-remote "$repo" "refs/heads/$branch" 2>/dev/null | awk '{print $1}' | head -1 || true)"
+  latest="$(timeout 20 git ls-remote "$repo" "refs/heads/$branch" 2>/dev/null | awk '{print $1}' | head -1 || true)"
   if [[ -z "$latest" ]]; then
     warn "$key: cannot reach $repo ($branch), using good ${good:0:8}"; ref="$good"
   elif [[ "$latest" == "$good" ]]; then

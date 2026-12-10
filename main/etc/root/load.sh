@@ -26,24 +26,46 @@ fetch_pin() {
     git -C "$dir" clean -ffdq
     return 0
   fi
-  local src="" ok=0 attempt
-  for src in "$url" ${fallback:+"$fallback"}; do
+  local ok=0 attempt
+  if [[ -n "$fallback" ]]; then
     for attempt in 1 2 3; do
       rm -rf "$dir"; mkdir -p "$dir"
       git -C "$dir" init -q
-      git -C "$dir" remote add origin "$src"
       if [[ "$depth" == shallow ]]; then
-        if git -C "$dir" fetch -q --depth=1 origin "$ref"; then ok=1; break 2; fi
+        if timeout 180 git -C "$dir" fetch -q -f --depth=1 "$fallback" "$ref" 2>/dev/null; then ok=1; break; fi
       else
-        if git -C "$dir" fetch -q --filter=blob:none --tags origin "$ref"; then ok=1; break 2; fi
+        if timeout 180 git -C "$dir" fetch -q -f --filter=blob:none --tags "$fallback" "$ref" 2>/dev/null; then ok=1; break; fi
+      fi
+      [[ "$attempt" -lt 3 ]] && sleep 2
+    done
+    if [[ "$ok" != 1 ]]; then
+      echo "   $ref not in mirror $fallback yet, seeding from mirror and delta-fetching $url" >&2
+      for attempt in 1 2 3; do
+        rm -rf "$dir"; mkdir -p "$dir"
+        git -C "$dir" init -q
+        timeout 180 git -C "$dir" fetch -q -f --tags "$fallback" "+refs/heads/*:refs/remotes/mirror/*" 2>/dev/null || true
+        if timeout 300 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30 -C "$dir" fetch -q -f --tags "$url" "$ref"; then
+          ok=1; break
+        fi
+        [[ "$attempt" -lt 3 ]] && sleep 5
+      done
+    fi
+  else
+    for attempt in 1 2 3; do
+      rm -rf "$dir"; mkdir -p "$dir"
+      git -C "$dir" init -q
+      git -C "$dir" remote add origin "$url"
+      if [[ "$depth" == shallow ]]; then
+        if timeout 180 git -C "$dir" fetch -q --depth=1 origin "$ref"; then ok=1; break; fi
+      else
+        if timeout 180 git -C "$dir" fetch -q --filter=blob:none --tags origin "$ref"; then ok=1; break; fi
       fi
       [[ "$attempt" -lt 3 ]] && sleep 3
     done
-    [[ -n "$fallback" && "$src" == "$url" ]] && echo "   fetch failed from $url, trying mirror $fallback" >&2
-  done
-  [[ "$ok" == 1 ]] || { echo "failed to fetch $ref from $url${fallback:+ or $fallback}" >&2; exit 1; }
+  fi
+  [[ "$ok" == 1 ]] || { echo "failed to fetch $ref from ${fallback:+$fallback or }$url" >&2; exit 1; }
   git -C "$dir" checkout -q FETCH_HEAD
-  [[ "$(git -C "$dir" rev-parse HEAD)" == "$ref" ]] || { echo "pin mismatch for $src" >&2; exit 1; }
+  [[ "$(git -C "$dir" rev-parse HEAD)" == "$ref" ]] || { echo "pin mismatch for $ref" >&2; exit 1; }
 }
 
 case "$CMD" in
@@ -136,11 +158,12 @@ PY
     fi
     for _o in ${ROOT_LOCAL_REFS[@]+"${ROOT_LOCAL_REFS[@]}"}; do
       set -- $_o
-      if ! git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$2" "+refs/heads/$3:refs/heads/$1"; then
-        if [[ -n "$ROOT_MIRROR_REPO" && "$2" == "$ROOT_REPO" ]]; then
-          git -C "$WORK/$ROOT" fetch -q --filter=blob:none "$ROOT_MIRROR_REPO" "+refs/heads/$3:refs/heads/$1" || { echo "$ROOT: cannot fetch $2 or $ROOT_MIRROR_REPO $3 for the version base" >&2; exit 1; }
-        else
-          echo "$ROOT: cannot fetch $2 $3 for the version base" >&2; exit 1
+      if [[ -n "$ROOT_MIRROR_REPO" && "$2" == "$ROOT_REPO" ]]; then
+        timeout 120 git -C "$WORK/$ROOT" fetch -q "$ROOT_MIRROR_REPO" "+refs/heads/$3:refs/heads/$1" 2>/dev/null || true
+      fi
+      if ! timeout 120 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30 -C "$WORK/$ROOT" fetch -q "$2" "+refs/heads/$3:refs/heads/$1" 2>/dev/null; then
+        if ! git -C "$WORK/$ROOT" rev-parse --verify -q "refs/heads/$1" >/dev/null; then
+          echo "$ROOT: cannot fetch $2${ROOT_MIRROR_REPO:+ or $ROOT_MIRROR_REPO} $3 for the version base" >&2; exit 1
         fi
       fi
     done
@@ -183,9 +206,9 @@ PY
   managerinfo)
     LOG="${3:-}"
     if [[ -n "$ROOT_TAGS_REPO" ]]; then
-      tag="$(git ls-remote --tags "$ROOT_TAGS_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
+      tag="$(timeout 15 git ls-remote --tags "$ROOT_TAGS_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
       if [[ -z "$tag" && -n "$ROOT_MIRROR_REPO" && "$ROOT_TAGS_REPO" == "$ROOT_REPO" ]]; then
-        tag="$(git ls-remote --tags "$ROOT_MIRROR_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
+        tag="$(timeout 15 git ls-remote --tags "$ROOT_MIRROR_REPO" 2>/dev/null | awk '{print $2}' | grep -v '\^{}$' | sed 's#refs/tags/##' | sort -V | tail -1 || true)"
       fi
     else
       tag="$(git -C "$WORK/$ROOT" describe --tags --abbrev=0 2>/dev/null || true)"

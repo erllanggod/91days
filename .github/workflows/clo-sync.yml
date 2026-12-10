@@ -31,6 +31,7 @@ jobs:
     env:
       KERNEL_REPO: erllanggod/clo91
       MIRROR_REPO: erllanggod/qwerty
+      CLO_URL: https://git.codelinaro.org/clo/la/kernel/qcom.git
       ACK_URL: https://android.googlesource.com/kernel/common
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +53,16 @@ jobs:
           git clone -q --no-checkout "https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git" k
           cd k
           git remote set-url origin "https://github.com/${KERNEL_REPO}.git"
-          git rev-parse --verify -q "refs/remotes/origin/${{ inputs.clo_branch }}" >/dev/null || {
-            echo "::error::CLO branch ${{ inputs.clo_branch }} not found in ${KERNEL_REPO}"; exit 1
-          }
+          clo_tip="$(git ls-remote "$CLO_URL" "refs/heads/${{ inputs.clo_branch }}" 2>/dev/null | awk '{print $1}' || true)"
+          local_clo="$(git rev-parse --verify -q "refs/remotes/origin/${{ inputs.clo_branch }}" 2>/dev/null || true)"
+          if [ -n "$clo_tip" ] && [ "$clo_tip" = "$local_clo" ]; then
+            git update-ref refs/remotes/clo/base "refs/remotes/origin/${{ inputs.clo_branch }}"
+          elif ! git fetch -q --no-tags "$CLO_URL" "+refs/heads/${{ inputs.clo_branch }}:refs/remotes/clo/base" 2>/dev/null; then
+            [ -n "$local_clo" ] || {
+              echo "::error::CLO branch ${{ inputs.clo_branch }} not found on ${CLO_URL} or ${KERNEL_REPO}"; exit 1
+            }
+            git update-ref refs/remotes/clo/base "refs/remotes/origin/${{ inputs.clo_branch }}"
+          fi
           upstream_tip="$(git ls-remote "$ACK_URL" "refs/heads/${{ inputs.ack_branch }}" | awk '{print $1}')"
           mirror_url="https://x-access-token:${TOKEN}@github.com/${MIRROR_REPO}.git"
           mirror_tip="$(git ls-remote "$mirror_url" "refs/heads/${{ inputs.ack_branch }}" 2>/dev/null | awk '{print $1}' || true)"
@@ -69,14 +77,14 @@ jobs:
               sleep 20
             done
           fi
-          echo "CLO base  : $(git rev-parse --short=12 "origin/${{ inputs.clo_branch }}") ($(git show "origin/${{ inputs.clo_branch }}:Makefile" | sed -n 2,4p | tr '\n' ' '))"
+          echo "CLO base  : $(git rev-parse --short=12 clo/base) ($(git show clo/base:Makefile | sed -n 2,4p | tr '\n' ' '))"
           echo "ACK target: $(git rev-parse --short=12 ack/lts) ($(git show ack/lts:Makefile | sed -n 2,4p | tr '\n' ' '))"
 
       - name: Resolve ACK merge-base anchor
         run: |
           set -eo pipefail
           cd k
-          base="origin/${{ inputs.clo_branch }}"
+          base="clo/base"
           pin="${{ inputs.anchor }}"
           if [ -n "$pin" ]; then
             git merge-base --is-ancestor "$pin" ack/lts || { echo "::error::${pin:0:12} is not in ack/lts"; exit 1; }
@@ -94,7 +102,7 @@ jobs:
           set -eo pipefail
           cd k
           anchor="$(cat ../anchor)"
-          base="origin/${{ inputs.clo_branch }}"
+          base="clo/base"
           sub="$(git show ack/lts:Makefile | sed -n 's/^SUBLEVEL = //p')"
           cur="$(git show "${base}:Makefile" | sed -n 's/^SUBLEVEL = //p')"
           ack_tip="$(git rev-parse ack/lts)"
@@ -143,6 +151,9 @@ jobs:
           cd k
           case "$BRANCH" in lts-6.6.*) ;; *) echo "refusing to push to '$BRANCH'"; exit 1;; esac
           url="https://x-access-token:${TOKEN}@github.com/${KERNEL_REPO}.git"
+          case "${{ inputs.clo_branch }}" in main|susfs-hooks|_mirror_tmp_*) ;; *)
+            git push -q "$url" "refs/remotes/clo/base:refs/heads/${{ inputs.clo_branch }}" || true
+          ;; esac
           if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null 2>&1; then
             echo "::error::branch $BRANCH already exists in ${KERNEL_REPO}; not overwriting it"; exit 1
           fi
