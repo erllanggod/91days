@@ -1,0 +1,426 @@
+diff --git a/drivers/scsi/hosts.c b/drivers/scsi/hosts.c
+index f274812..6755960 100644
+--- a/drivers/scsi/hosts.c
++++ b/drivers/scsi/hosts.c
+@@ -43,6 +43,14 @@
+ #include "scsi_priv.h"
+ #include "scsi_logging.h"
+ 
++#if IS_BUILTIN(CONFIG_SCSI_UFSHCD)
++size_t ufshcd_compat_alloc_privsize(const struct scsi_host_template *sht,
++				    int privsize);
++void ufshcd_compat_init_host(struct Scsi_Host *shost,
++			     const struct scsi_host_template *sht,
++			     int privsize);
++#endif
++
+ 
+ static int shost_eh_deadline = -1;
+ 
+@@ -393,9 +401,14 @@ static struct device_type scsi_host_type = {
+ struct Scsi_Host *scsi_host_alloc(const struct scsi_host_template *sht, int privsize)
+ {
+ 	struct Scsi_Host *shost;
++	size_t alloc_privsize = privsize > 0 ? (size_t)privsize : 0;
+ 	int index;
+ 
+-	shost = kzalloc(sizeof(struct Scsi_Host) + privsize, GFP_KERNEL);
++#if IS_BUILTIN(CONFIG_SCSI_UFSHCD)
++	if (privsize > 0)
++		alloc_privsize = ufshcd_compat_alloc_privsize(sht, privsize);
++#endif
++	shost = kzalloc(sizeof(struct Scsi_Host) + alloc_privsize, GFP_KERNEL);
+ 	if (!shost)
+ 		return NULL;
+ 
+@@ -522,6 +535,10 @@ struct Scsi_Host *scsi_host_alloc(const struct scsi_host_template *sht, int priv
+ 	}
+ 	if (scsi_proc_hostdir_add(shost->hostt) < 0)
+ 		goto fail;
++#if IS_BUILTIN(CONFIG_SCSI_UFSHCD)
++	if (privsize > 0)
++		ufshcd_compat_init_host(shost, sht, privsize);
++#endif
+ 	return shost;
+  fail:
+ 	/*
+diff --git a/drivers/ufs/core/ufs-sysfs.c b/drivers/ufs/core/ufs-sysfs.c
+index 5ac645f..5c292c1 100644
+--- a/drivers/ufs/core/ufs-sysfs.c
++++ b/drivers/ufs/core/ufs-sysfs.c
+@@ -1187,7 +1187,7 @@ static ssize_t max_number_of_rtt_store(struct device *dev,
+ 	if (kstrtouint(buf, 0, &rtt))
+ 		return -EINVAL;
+ 
+-	if (rtt > to_hba_priv(hba)->rtt_cap) {
++	if (rtt > ufshcd_priv_get_rtt_cap(hba)) {
+ 		dev_err(dev, "rtt can be at most bDeviceRTTCap\n");
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/ufs/core/ufshcd-priv.h b/drivers/ufs/core/ufshcd-priv.h
+index d2e06c3..2fafb17 100644
+--- a/drivers/ufs/core/ufshcd-priv.h
++++ b/drivers/ufs/core/ufshcd-priv.h
+@@ -10,18 +10,128 @@
+  * @rtt_cap -  bDeviceRTTCap
+  * @nortt - Max outstanding RTTs supported by controller
+  */
++struct ufs_hba_priv_modern {
++	struct ufs_hba hba;
++	struct completion dev_cmd_compl;
++	u8 rtt_cap;
++	int nortt;
++};
++
++struct ufs_hba_priv_legacy {
++	struct ufs_hba hba;
++	u8 rtt_cap;
++	int nortt;
++};
++
+ struct ufs_hba_priv {
+ 	struct ufs_hba hba;
+ 	struct completion dev_cmd_compl;
+ 	u8 rtt_cap;
+ 	int nortt;
++	bool is_legacy_priv;
++	struct completion legacy_dev_cmd_compl;
+ };
+ 
++static_assert(sizeof(struct ufs_hba_priv_legacy) <
++	      sizeof(struct ufs_hba_priv_modern));
++static_assert(offsetof(struct ufs_hba_priv, dev_cmd_compl) ==
++	      offsetof(struct ufs_hba_priv_modern, dev_cmd_compl));
++static_assert(offsetof(struct ufs_hba_priv, nortt) ==
++	      offsetof(struct ufs_hba_priv_modern, nortt));
++
++size_t ufshcd_compat_alloc_privsize(const struct scsi_host_template *sht,
++				    int privsize);
++void ufshcd_compat_init_host(struct Scsi_Host *shost,
++			     const struct scsi_host_template *sht,
++			     int privsize);
++
+ static inline struct ufs_hba_priv *to_hba_priv(struct ufs_hba *hba)
+ {
+ 	return container_of(hba, struct ufs_hba_priv, hba);
+ }
+ 
++static inline struct ufs_hba_priv_legacy *to_hba_priv_legacy(struct ufs_hba *hba)
++{
++	return container_of(hba, struct ufs_hba_priv_legacy, hba);
++}
++
++static inline bool ufshcd_use_legacy_dev_cmd(struct ufs_hba *hba)
++{
++	struct ufs_hba_priv *priv = to_hba_priv(hba);
++
++	if (priv->is_legacy_priv)
++		return true;
++	return !READ_ONCE(priv->dev_cmd_compl.wait.task_list.next);
++}
++
++static inline struct completion *ufshcd_get_legacy_dev_cmd_compl(struct ufs_hba *hba)
++{
++	struct completion *c;
++
++	__diag_push();
++	__diag_ignore_all("-Wdeprecated-declarations",
++			  "Fallback for pre-6.6.118 vendor UFS modules");
++	c = READ_ONCE(hba->dev_cmd.complete);
++	__diag_pop();
++	return c;
++}
++
++static inline void ufshcd_set_legacy_dev_cmd_compl(struct ufs_hba *hba,
++						   struct completion *c)
++{
++	__diag_push();
++	__diag_ignore_all("-Wdeprecated-declarations",
++			  "Fallback for pre-6.6.118 vendor UFS modules");
++	WRITE_ONCE(hba->dev_cmd.complete, c);
++	__diag_pop();
++}
++
++static inline struct completion *
++ufshcd_prepare_dev_cmd_compl(struct ufs_hba *hba, bool *legacy)
++{
++	struct ufs_hba_priv *priv = to_hba_priv(hba);
++
++	if (ufshcd_use_legacy_dev_cmd(hba)) {
++		*legacy = true;
++		reinit_completion(&priv->legacy_dev_cmd_compl);
++		ufshcd_set_legacy_dev_cmd_compl(hba,
++						&priv->legacy_dev_cmd_compl);
++		smp_wmb();
++		return &priv->legacy_dev_cmd_compl;
++	}
++
++	*legacy = false;
++	return &priv->dev_cmd_compl;
++}
++
++static inline u8 ufshcd_priv_get_rtt_cap(struct ufs_hba *hba)
++{
++	return ufshcd_use_legacy_dev_cmd(hba) ?
++		to_hba_priv_legacy(hba)->rtt_cap : to_hba_priv(hba)->rtt_cap;
++}
++
++static inline void ufshcd_priv_set_rtt_cap(struct ufs_hba *hba, u8 val)
++{
++	if (ufshcd_use_legacy_dev_cmd(hba))
++		to_hba_priv_legacy(hba)->rtt_cap = val;
++	else
++		to_hba_priv(hba)->rtt_cap = val;
++}
++
++static inline int ufshcd_priv_get_nortt(struct ufs_hba *hba)
++{
++	return ufshcd_use_legacy_dev_cmd(hba) ?
++		to_hba_priv_legacy(hba)->nortt : to_hba_priv(hba)->nortt;
++}
++
++static inline void ufshcd_priv_set_nortt(struct ufs_hba *hba, int val)
++{
++	if (ufshcd_use_legacy_dev_cmd(hba))
++		to_hba_priv_legacy(hba)->nortt = val;
++	else
++		to_hba_priv(hba)->nortt = val;
++}
++
+ static inline bool ufshcd_is_user_access_allowed(struct ufs_hba *hba)
+ {
+ 	return !hba->shutting_down;
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index dc0de01..5e60039 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -2342,7 +2342,7 @@ static inline int ufshcd_hba_capabilities(struct ufs_hba *hba)
+ 	((hba->capabilities & MASK_TASK_MANAGEMENT_REQUEST_SLOTS) >> 16) + 1;
+ 	hba->reserved_slot = hba->nutrs - 1;
+ 
+-	to_hba_priv(hba)->nortt = FIELD_GET(MASK_NUMBER_OUTSTANDING_RTT, hba->capabilities) + 1;
++	ufshcd_priv_set_nortt(hba, FIELD_GET(MASK_NUMBER_OUTSTANDING_RTT, hba->capabilities) + 1);
+ 
+ 	/* Read crypto capabilities */
+ 	err = ufshcd_hba_init_crypto_capabilities(hba);
+@@ -3121,7 +3121,8 @@ ufshcd_dev_cmd_completion(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)
+ }
+ 
+ static int ufshcd_wait_for_dev_cmd(struct ufs_hba *hba,
+-		struct ufshcd_lrb *lrbp, int max_timeout)
++		struct ufshcd_lrb *lrbp, int max_timeout,
++		struct completion *compl, bool legacy_compl)
+ {
+ 	unsigned long time_left = msecs_to_jiffies(max_timeout);
+ 	unsigned long flags;
+@@ -3129,10 +3130,11 @@ static int ufshcd_wait_for_dev_cmd(struct ufs_hba *hba,
+ 	int err;
+ 
+ retry:
+-	time_left = wait_for_completion_timeout(&to_hba_priv(hba)->dev_cmd_compl,
+-						time_left);
++	time_left = wait_for_completion_timeout(compl, time_left);
+ 
+ 	if (likely(time_left)) {
++		if (legacy_compl)
++			ufshcd_set_legacy_dev_cmd_compl(hba, NULL);
+ 		err = ufshcd_get_tr_ocs(lrbp, NULL);
+ 		if (!err)
+ 			err = ufshcd_dev_cmd_completion(hba, lrbp);
+@@ -3146,6 +3148,8 @@ retry:
+ 			/* successfully cleared the command, retry if needed */
+ 			if (ufshcd_clear_cmd(hba, lrbp->task_tag) == 0)
+ 				err = -EAGAIN;
++			if (legacy_compl)
++				ufshcd_set_legacy_dev_cmd_compl(hba, NULL);
+ 			return err;
+ 		}
+ 
+@@ -3161,9 +3165,12 @@ retry:
+ 			spin_lock_irqsave(&hba->outstanding_lock, flags);
+ 			pending = test_bit(lrbp->task_tag,
+ 					   &hba->outstanding_reqs);
+-			if (pending)
++			if (pending) {
++				if (legacy_compl)
++					ufshcd_set_legacy_dev_cmd_compl(hba, NULL);
+ 				__clear_bit(lrbp->task_tag,
+ 					    &hba->outstanding_reqs);
++			}
+ 			spin_unlock_irqrestore(&hba->outstanding_lock, flags);
+ 
+ 			if (!pending) {
+@@ -3181,6 +3188,8 @@ retry:
+ 			spin_lock_irqsave(&hba->outstanding_lock, flags);
+ 			pending = test_bit(lrbp->task_tag,
+ 					   &hba->outstanding_reqs);
++			if (pending && legacy_compl)
++				ufshcd_set_legacy_dev_cmd_compl(hba, NULL);
+ 			spin_unlock_irqrestore(&hba->outstanding_lock, flags);
+ 
+ 			if (!pending) {
+@@ -3192,6 +3201,8 @@ retry:
+ 				goto retry;
+ 			}
+ 		}
++		if (legacy_compl)
++			ufshcd_set_legacy_dev_cmd_compl(hba, NULL);
+ 	}
+ 
+ 	return err;
+@@ -3212,7 +3223,9 @@ static int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
+ 		enum dev_cmd_type cmd_type, int timeout)
+ {
+ 	const u32 tag = hba->reserved_slot;
++	struct completion *compl;
+ 	struct ufshcd_lrb *lrbp;
++	bool legacy_compl;
+ 	int err;
+ 
+ 	/* Protects use of hba->reserved_slot. */
+@@ -3226,9 +3239,10 @@ static int ufshcd_exec_dev_cmd(struct ufs_hba *hba,
+ 	if (unlikely(err))
+ 		goto out;
+ 
++	compl = ufshcd_prepare_dev_cmd_compl(hba, &legacy_compl);
+ 	ufshcd_add_query_upiu_trace(hba, UFS_QUERY_SEND, lrbp->ucd_req_ptr);
+ 	ufshcd_send_command(hba, tag, hba->dev_cmd_queue);
+-	err = ufshcd_wait_for_dev_cmd(hba, lrbp, timeout);
++	err = ufshcd_wait_for_dev_cmd(hba, lrbp, timeout, compl, legacy_compl);
+ 	ufshcd_add_query_upiu_trace(hba, err ? UFS_QUERY_ERR : UFS_QUERY_COMP,
+ 				    (struct utp_upiu_req *)lrbp->ucd_rsp_ptr);
+ 
+@@ -5553,12 +5567,18 @@ void ufshcd_compl_one_cqe(struct ufs_hba *hba, int task_tag,
+ 		scsi_done(cmd);
+ 	} else if (lrbp->command_type == UTP_CMD_TYPE_DEV_MANAGE ||
+ 		   lrbp->command_type == UTP_CMD_TYPE_UFS_STORAGE) {
+-		trace_android_vh_ufs_compl_command(hba, lrbp);
+-		if (cqe) {
+-			ocs = le32_to_cpu(cqe->status) & MASK_OCS;
+-			lrbp->utr_descriptor_ptr->header.ocs = ocs;
++		struct completion *compl = ufshcd_get_legacy_dev_cmd_compl(hba);
++
++		if (!compl && !ufshcd_use_legacy_dev_cmd(hba))
++			compl = &to_hba_priv(hba)->dev_cmd_compl;
++		if (compl) {
++			trace_android_vh_ufs_compl_command(hba, lrbp);
++			if (cqe) {
++				ocs = le32_to_cpu(cqe->status) & MASK_OCS;
++				lrbp->utr_descriptor_ptr->header.ocs = ocs;
++			}
++			complete(compl);
+ 		}
+-		complete(&to_hba_priv(hba)->dev_cmd_compl);
+ 	}
+ }
+ 
+@@ -7277,7 +7297,9 @@ static int ufshcd_issue_devman_upiu_cmd(struct ufs_hba *hba,
+ 					enum query_opcode desc_op)
+ {
+ 	const u32 tag = hba->reserved_slot;
++	struct completion *compl;
+ 	struct ufshcd_lrb *lrbp;
++	bool legacy_compl;
+ 	int err = 0;
+ 	u8 upiu_flags;
+ 
+@@ -7317,6 +7339,7 @@ static int ufshcd_issue_devman_upiu_cmd(struct ufs_hba *hba,
+ 
+ 	memset(lrbp->ucd_rsp_ptr, 0, sizeof(struct utp_upiu_rsp));
+ 
++	compl = ufshcd_prepare_dev_cmd_compl(hba, &legacy_compl);
+ 	ufshcd_add_query_upiu_trace(hba, UFS_QUERY_SEND, lrbp->ucd_req_ptr);
+ 	ufshcd_send_command(hba, tag, hba->dev_cmd_queue);
+ 	/*
+@@ -7324,7 +7347,7 @@ static int ufshcd_issue_devman_upiu_cmd(struct ufs_hba *hba,
+ 	 * bound to fail since dev_cmd.query and dev_cmd.type were left empty.
+ 	 * read the response directly ignoring all errors.
+ 	 */
+-	ufshcd_wait_for_dev_cmd(hba, lrbp, dev_cmd_timeout);
++	ufshcd_wait_for_dev_cmd(hba, lrbp, dev_cmd_timeout, compl, legacy_compl);
+ 
+ 	/* just copy the upiu response as it is */
+ 	memcpy(rsp_upiu, lrbp->ucd_rsp_ptr, sizeof(*rsp_upiu));
+@@ -7443,7 +7466,9 @@ int ufshcd_advanced_rpmb_req_handler(struct ufs_hba *hba, struct utp_upiu_req *r
+ 			 enum dma_data_direction dir)
+ {
+ 	const u32 tag = hba->reserved_slot;
++	struct completion *compl;
+ 	struct ufshcd_lrb *lrbp;
++	bool legacy_compl;
+ 	int err = 0;
+ 	int result;
+ 	u8 upiu_flags;
+@@ -7490,9 +7515,11 @@ int ufshcd_advanced_rpmb_req_handler(struct ufs_hba *hba, struct utp_upiu_req *r
+ 
+ 	memset(lrbp->ucd_rsp_ptr, 0, sizeof(struct utp_upiu_rsp));
+ 
++	compl = ufshcd_prepare_dev_cmd_compl(hba, &legacy_compl);
+ 	ufshcd_send_command(hba, tag, hba->dev_cmd_queue);
+ 
+-	err = ufshcd_wait_for_dev_cmd(hba, lrbp, ADVANCED_RPMB_REQ_TIMEOUT);
++	err = ufshcd_wait_for_dev_cmd(hba, lrbp, ADVANCED_RPMB_REQ_TIMEOUT,
++				      compl, legacy_compl);
+ 
+ 	if (!err) {
+ 		/* Just copy the upiu response as it is */
+@@ -8293,7 +8320,7 @@ static void ufshcd_set_rtt(struct ufs_hba *hba)
+ 	u32 dev_rtt = 0;
+ 	const int max_num_rtt = hba->vops && hba->vops->name &&
+ 		strcmp(hba->vops->name, "mediatek.ufshci") == 0 ? 2 : 0;
+-	int host_rtt_cap = max_num_rtt ? max_num_rtt : to_hba_priv(hba)->nortt;
++	int host_rtt_cap = max_num_rtt ? max_num_rtt : ufshcd_priv_get_nortt(hba);
+ 
+ 	/* RTT override makes sense only for UFS-4.0 and above */
+ 	if (dev_info->wspecversion < 0x400)
+@@ -8309,7 +8336,7 @@ static void ufshcd_set_rtt(struct ufs_hba *hba)
+ 	if (dev_rtt != DEFAULT_MAX_NUM_RTT)
+ 		return;
+ 
+-	rtt = min_t(int, to_hba_priv(hba)->rtt_cap, host_rtt_cap);
++	rtt = min_t(int, ufshcd_priv_get_rtt_cap(hba), host_rtt_cap);
+ 
+ 	if (rtt == dev_rtt)
+ 		return;
+@@ -8381,7 +8408,7 @@ static int ufs_get_device_desc(struct ufs_hba *hba)
+ 				      desc_buf[DEVICE_DESC_PARAM_SPEC_VER + 1];
+ 	dev_info->bqueuedepth = desc_buf[DEVICE_DESC_PARAM_Q_DPTH];
+ 
+-	to_hba_priv(hba)->rtt_cap = desc_buf[DEVICE_DESC_PARAM_RTT_CAP];
++	ufshcd_priv_set_rtt_cap(hba, desc_buf[DEVICE_DESC_PARAM_RTT_CAP]);
+ 
+ 	model_index = desc_buf[DEVICE_DESC_PARAM_PRDCT_NAME];
+ 
+@@ -10497,6 +10524,32 @@ static int ufshcd_set_dma_mask(struct ufs_hba *hba)
+ 	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32));
+ }
+ 
++size_t ufshcd_compat_alloc_privsize(const struct scsi_host_template *sht,
++				    int privsize)
++{
++	if (sht && sht->name && !strcmp(sht->name, UFSHCD) &&
++	    (size_t)privsize < sizeof(struct ufs_hba_priv))
++		return sizeof(struct ufs_hba_priv);
++	return privsize;
++}
++
++void ufshcd_compat_init_host(struct Scsi_Host *shost,
++			     const struct scsi_host_template *sht,
++			     int privsize)
++{
++	struct ufs_hba_priv *priv;
++	struct ufs_hba *hba;
++
++	if (!sht || !sht->name || strcmp(sht->name, UFSHCD))
++		return;
++
++	hba = shost_priv(shost);
++	priv = to_hba_priv(hba);
++	init_completion(&priv->legacy_dev_cmd_compl);
++	if ((size_t)privsize < sizeof(struct ufs_hba_priv_modern))
++		priv->is_legacy_priv = true;
++}
++
+ /**
+  * ufshcd_alloc_host - allocate Host Bus Adapter (HBA)
+  * @dev: pointer to device handle

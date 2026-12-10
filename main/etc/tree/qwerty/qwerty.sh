@@ -10,7 +10,7 @@ TREE_DEFCONFIG="$PROJ/main/config/vanilla_defconfig"
 TREE_SERIES="$PROJ/main/etc/cpatch/series"
 
 TREE_BACKPORTS=(crc32-pmull rcu-lazy epoll-lazy-slack epoll-kfree-rcu swap-readahead erofs-fastpath f2fs-dentry-bounds fd-fastpath cow-lru-drain pipe-poll-once f2fs-hole-readahead)
-TREE_ADDONS=(baseband-guard boeffla rekernel sss tcpbrutal)
+TREE_ADDONS=(baseband-guard boeffla rekernel sss tcpbrutal ufs-compat)
 
 TREE_BULLETS=(
   "ADIOS I/O Scheduler"
