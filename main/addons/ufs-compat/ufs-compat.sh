@@ -1,5 +1,0 @@
-PATCHES=(ufs-compat)
-
-REQUIRED=(SCSI_UFSHCD)
-
-PROBES=("SCSI_UFSHCD -")
