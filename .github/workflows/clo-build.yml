@@ -57,6 +57,7 @@ on:
         options:
           - none
           - thin
+          - full
         default: none
 
 permissions:
@@ -97,7 +98,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - name: Start timer
         run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -140,6 +141,10 @@ jobs:
 
       - name: Install dependencies
         run: .github/runner/deps.sh
+
+      - name: Prepare memory tiering (Full LTO)
+        if: matrix.lto == 'full'
+        run: .github/runner/full-lto.sh
 
       - name: Fetch Android clang r510928
         if: inputs.clang == 'aosp'
@@ -194,7 +199,15 @@ jobs:
         id: build
         env:
           KOUT: ${{ github.workspace }}/.build/out
-        run: ./build.sh vanilla $BUILD_FLAGS
+        run: |
+          if [ "${{ matrix.lto }}" = "full" ]; then
+            .github/runner/full-lto.sh --watch &
+            wpid=$!
+            trap 'rc=$?; kill "$wpid" 2>/dev/null || true; exit $rc' EXIT
+            nice -n 5 ./build.sh vanilla $BUILD_FLAGS
+          else
+            ./build.sh vanilla $BUILD_FLAGS
+          fi
 
       - name: Record scout result
         if: always() && matrix.root != 'none' && (steps.build.outcome == 'success' || (steps.build.outcome == 'failure' && !inputs.bypasscharging && !inputs.nomount && inputs.clang == 'aosp' && inputs.hz == 'balance' && matrix.lto == 'none'))

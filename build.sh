@@ -27,7 +27,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-[[ -n "$VARIANT" ]] || die "usage: ./build.sh vanilla [--tree qwerty|clo] [--bypasscharging] [--nomount] [--root finasu] [--hz balance|performance|ultra] [--lto none|thin] [--gate-only] [--jobs N]"
+[[ -n "$VARIANT" ]] || die "usage: ./build.sh vanilla [--tree qwerty|clo] [--bypasscharging] [--nomount] [--root finasu] [--hz balance|performance|ultra] [--lto none|thin|full] [--gate-only] [--jobs N]"
 
 [[ -f "$PROJ/main/branding/device.conf" ]] || die "missing $PROJ/main/branding/device.conf"
 source "$PROJ/main/branding/device.conf"
@@ -134,6 +134,15 @@ MK=( make -C "$KERNEL_SRC" O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1
      CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
      KCFLAGS="$REPRO_FLAGS" )
 if [[ "$CCACHE_ON" == 1 ]]; then MK+=(CC="ccache clang"); fi
+if [[ "$LTO" == full ]]; then
+  export MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072
+  cat > "$PROJ/.build/ld.lld-full" <<EOF
+#!/usr/bin/env bash
+exec "$CLANG_DIR/bin/ld.lld" --threads=2 "\$@"
+EOF
+  chmod +x "$PROJ/.build/ld.lld-full"
+  MK+=(LD="$PROJ/.build/ld.lld-full")
+fi
 
 SOURCE_DIRTY=0
 cleanup_source() {
@@ -269,8 +278,15 @@ if [[ "$GATE_ONLY" == 0 ]]; then
     }
   fi
 
-  step "Building vmlinux, Image, Image.gz, Image.lz4, modules (-j$JOBS)"
-  "${MK[@]}" KERNELRELEASE="$EXPECT_REL" -j"$JOBS" vmlinux Image Image.gz Image.lz4 modules 2>&1 | tee "$OUT/build.log"
+  if [[ "$LTO" == full ]]; then
+    step "Building vmlinux, Image, Image.gz, Image.lz4 (-j$JOBS, isolated Full LTO link)"
+    "${MK[@]}" KERNELRELEASE="$EXPECT_REL" -j"$JOBS" vmlinux Image Image.gz Image.lz4 2>&1 | tee "$OUT/build.log"
+    step "Building modules (-j$JOBS)"
+    "${MK[@]}" KERNELRELEASE="$EXPECT_REL" -j"$JOBS" modules 2>&1 | tee -a "$OUT/build.log"
+  else
+    step "Building vmlinux, Image, Image.gz, Image.lz4, modules (-j$JOBS)"
+    "${MK[@]}" KERNELRELEASE="$EXPECT_REL" -j"$JOBS" vmlinux Image Image.gz Image.lz4 modules 2>&1 | tee "$OUT/build.log"
+  fi
   if [[ "$CCACHE_ON" == 1 ]]; then ccache -s 2>&1 | sed -n '1,12p'; fi
   ok "Kernel compilation complete"
 
@@ -330,7 +346,7 @@ while read -r p cfg sym; do
   [[ "$cfg" == "-" ]] || grep -qx "$cfg=y" "$DOTCFG" || MISS+="  $p: $cfg is not =y"$'\n'
   if [[ "$sym" != "-" ]]; then
     NPROBES=$((NPROBES + 1))
-    awk -v s="$sym" '$3==s{f=1} END{exit !f}' "$SMAP" \
+    awk -v s="$sym" '$3==s || index($3, s ".llvm.")==1 || $3==(s ".cfi") || $3==(s ".cfi_jt") {f=1; exit} END{exit !f}' "$SMAP" \
       || MISS+="  $p: probe symbol '$sym' missing from System.map"$'\n'
   fi
 done < "$KOUT/probes.list"
