@@ -19,6 +19,5 @@ TREE_BULLETS=(
   "Native Qualcomm WALT"
   "NTSync"
   "Re:Kernel"
-  "Stock GKI Uname Spoof"
   "TCP: BBRv3, Brutal"
 )

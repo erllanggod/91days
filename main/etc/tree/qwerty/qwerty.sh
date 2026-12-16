@@ -22,6 +22,5 @@ TREE_BULLETS=(
   "Re:Kernel"
   "Reflex CPU Governor"
   "SSS CPU Governor"
-  "Stock GKI Uname Spoof"
   "TCP: BBRv3, Brutal"
 )
