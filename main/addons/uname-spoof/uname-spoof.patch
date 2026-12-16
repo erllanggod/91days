@@ -1,5 +1,5 @@
 diff --git a/fs/proc/version.c b/fs/proc/version.c
-index 02e3c3c..af6ff65 100644
+index 02e3c3c..66c6643 100644
 --- a/fs/proc/version.c
 +++ b/fs/proc/version.c
 @@ -5,10 +5,21 @@
@@ -12,7 +12,7 @@ index 02e3c3c..af6ff65 100644
  static int version_proc_show(struct seq_file *m, void *v)
  {
 +#ifdef CONFIG_UNAME_SPOOF
-+	if (uname_spoof_should_apply()) {
++	if (uname_spoof_is_app()) {
 +		seq_printf(m, "%s version %s %s %s\n",
 +			utsname()->sysname,
 +			UNAME_SPOOF_RELEASE,
@@ -26,10 +26,10 @@ index 02e3c3c..af6ff65 100644
  		utsname()->release,
 diff --git a/include/linux/uname_spoof.h b/include/linux/uname_spoof.h
 new file mode 100644
-index 0000000..d869405
+index 0000000..65dc437
 --- /dev/null
 +++ b/include/linux/uname_spoof.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,44 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _LINUX_UNAME_SPOOF_H
 +#define _LINUX_UNAME_SPOOF_H
@@ -53,7 +53,7 @@ index 0000000..d869405
 +#define UNAME_SPOOF_COMPILER \
 +	"(kleaf@build-host) (Android (11368308, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5), LLD 18.0.0)"
 +
-+static inline bool uname_spoof_should_apply(void)
++static inline bool uname_spoof_is_app(void)
 +{
 +	uid_t appid = from_kuid_munged(&init_user_ns, current_uid()) % 100000;
 +
@@ -65,8 +65,6 @@ index 0000000..d869405
 +	static const char rel[__NEW_UTS_LEN + 1] = UNAME_SPOOF_RELEASE;
 +	static const char ver[__NEW_UTS_LEN + 1] = UNAME_SPOOF_VERSION;
 +
-+	if (!uname_spoof_should_apply())
-+		return 0;
 +	if (copy_to_user(name->release, rel, sizeof(rel)))
 +		return -EFAULT;
 +	if (copy_to_user(name->version, ver, sizeof(ver)))
@@ -77,7 +75,7 @@ index 0000000..d869405
 +#endif /* CONFIG_UNAME_SPOOF */
 +#endif /* _LINUX_UNAME_SPOOF_H */
 diff --git a/init/Kconfig b/init/Kconfig
-index 36aa2a3..dc7e87b 100644
+index 36aa2a3..3f9f88d 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
 @@ -2043,6 +2043,13 @@ config ARCH_HAS_NON_OVERLAPPING_ADDRESS_SPACE
@@ -85,11 +83,11 @@ index 36aa2a3..dc7e87b 100644
  	bool
  
 +config UNAME_SPOOF
-+	bool "Selective stock GKI uname spoofing for Android user apps"
++	bool "Stock GKI uname spoofing while preserving /proc/version for Settings"
 +	default n
 +	help
-+	  Spoof uname(), /proc/version, and utsname sysctls to the stock
-+	  GKI 6.6.118 identity for Android app UIDs (appid >= 10000).
++	  Spoof uname() and utsname sysctls globally to the stock GKI 6.6.118
++	  identity while preserving the real /proc/version for system UIDs.
 +
  # It may be useful for an architecture to override the definitions of the
  # SYSCALL_DEFINE() and __SYSCALL_DEFINEx() macros in <linux/syscalls.h>
@@ -124,7 +122,7 @@ index ca06b86..b2b434e 100644
  }
  
 diff --git a/kernel/utsname_sysctl.c b/kernel/utsname_sysctl.c
-index 019e3a1..626bf8a 100644
+index 019e3a1..9651d59 100644
 --- a/kernel/utsname_sysctl.c
 +++ b/kernel/utsname_sysctl.c
 @@ -8,6 +8,7 @@
@@ -140,7 +138,7 @@ index 019e3a1..626bf8a 100644
  	memcpy(tmp_data, get_uts(table), sizeof(tmp_data));
  	up_read(&uts_sem);
 +#ifdef CONFIG_UNAME_SPOOF
-+	if (!write && uname_spoof_should_apply()) {
++	if (!write) {
 +		if (table->data == init_uts_ns.name.release)
 +			strscpy(tmp_data, UNAME_SPOOF_RELEASE, sizeof(tmp_data));
 +		else if (table->data == init_uts_ns.name.version)
