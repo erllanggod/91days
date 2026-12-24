@@ -1,0 +1,5 @@
+PATCHES=(uname-spoof)
+
+REQUIRED=(UNAME_SPOOF)
+
+PROBES=("UNAME_SPOOF -")
