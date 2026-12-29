@@ -10,6 +10,7 @@ WORK="${ROOT_WORK:-$PROJ/.build/root}"
 [[ -f "$HERE/ksu/$ROOT/$ROOT.sh" ]] || { echo "unknown root '$ROOT' (no $HERE/ksu/$ROOT/$ROOT.sh)" >&2; exit 1; }
 REQUIRED=(); PROBES=(); ROOT_MAKEVARS=(); ROOT_EXTRAS=(); ROOT_COMMITS=(); ROOT_KBUILD_APPEND=(); ROOT_ORIGIN_REFS=(); ROOT_LOCAL_REFS=(); ROOT_TAGS_REPO=""; ROOT_MIRROR_REPO=""
 root_dynamic_makevars() { :; }
+root_post_apply() { :; }
 source "$HERE/susfs/susfs.sh"
 source "$HERE/ksu/$ROOT/$ROOT.sh"
 
@@ -186,6 +187,7 @@ PY
         printf '%s\n' "${ROOT_KBUILD_APPEND[@]}"
       } >> "$WORK/$ROOT/kernel/Kbuild"
     fi
+    root_post_apply "$WORK/$ROOT" "$KSRC"
     ln -sfn "$WORK/$ROOT/kernel" "$KSRC/drivers/kernelsu"
     grep -q kernelsu "$KSRC/drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KSRC/drivers/Makefile"
     if ! grep -q 'drivers/kernelsu/Kconfig' "$KSRC/drivers/Kconfig"; then
