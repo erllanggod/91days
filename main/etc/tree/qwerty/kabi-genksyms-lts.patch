@@ -1,0 +1,41 @@
+diff --git a/include/linux/if_vlan.h b/include/linux/if_vlan.h
+index a7f0610dc97d..8072edd2a97a 100644
+--- a/include/linux/if_vlan.h
++++ b/include/linux/if_vlan.h
+@@ -182,7 +182,9 @@ struct vlan_dev_priv {
+ 	__be16					vlan_proto;
+ 	u16					vlan_id;
+ 	u16					flags;
++#ifndef __GENKSYMS__
+ 	bool					uninit;
++#endif
+ 
+ 	struct net_device			*real_dev;
+ 	netdevice_tracker			dev_tracker;
+diff --git a/include/linux/mroute_base.h b/include/linux/mroute_base.h
+index 4e840d36606f..b6474fe0b022 100644
+--- a/include/linux/mroute_base.h
++++ b/include/linux/mroute_base.h
+@@ -142,7 +142,9 @@ struct mr_mfc {
+ 		struct {
+ 			unsigned long expires;
+ 			struct sk_buff_head unresolved;
++#ifndef __GENKSYMS__
+ 			struct sk_buff_head nl_queries;
++#endif
+ 		} unres;
+ 		struct {
+ 			unsigned long last_assert;
+diff --git a/include/linux/tcp.h b/include/linux/tcp.h
+index b6c1056be7cf..c1d5e8a91204 100644
+--- a/include/linux/tcp.h
++++ b/include/linux/tcp.h
+@@ -166,7 +166,7 @@ struct tcp_request_sock {
+ 						  * after data-in-SYN.
+ 						  */
+ 	u8				syn_tos;
+-#if IS_ENABLED(CONFIG_IPV6)
++#if IS_ENABLED(CONFIG_IPV6) && !defined(__GENKSYMS__)
+ 	__be32				syn_flowlabel;
+ #endif
+ };
